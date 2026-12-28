@@ -108,6 +108,7 @@ pub(super) struct Review {
     others: HashMap<PathBuf, Document>,
     text: Vec<char>,
     blocks: Vec<(usize, usize)>,
+    targets: Vec<crate::render::engine::Block>,
     visual: bool,
     block: bool,
     cursor: usize,
@@ -142,12 +143,12 @@ impl Review {
     pub(super) fn active(&self) -> bool {
         self.visual || self.panel || self.draft.is_some() || self.quit
     }
-    fn lines(&self, l: &Layout, a: usize, b: usize) -> Option<[u32; 2]> {
-        let mut bs = l.blocks.iter().zip(&self.blocks).filter(|(_, r)| r.0 < b && r.1 > a).map(|(block, _)| block);
+    fn lines(&self, a: usize, b: usize) -> Option<[u32; 2]> {
+        let mut bs = self.targets.iter().zip(&self.blocks).filter(|(_, r)| r.0 < b && r.1 > a).map(|(block, _)| block);
         let first = bs.next()?;
         Some([first.start, bs.next_back().unwrap_or(first).end])
     }
-    fn locate(&self, l: &Layout, n: &Note) -> Option<(usize, usize)> {
+    fn locate(&self, n: &Note) -> Option<(usize, usize)> {
         let q: Vec<_> = n.quote.chars().collect();
         let mut hits = self.text.windows(q.len()).enumerate().filter(|(_, w)| *w == q).map(|(i, _)| (i, i + q.len()));
         let first = hits.next()?;
@@ -155,7 +156,7 @@ impl Review {
         if second.is_none() {
             return Some(first);
         }
-        let mut exact = std::iter::once(first).chain(second).chain(hits).filter(|&(a, b)| self.lines(l, a, b) == Some(n.lines));
+        let mut exact = std::iter::once(first).chain(second).chain(hits).filter(|&(a, b)| self.lines(a, b) == Some(n.lines));
         let at = exact.next()?;
         exact.next().is_none().then_some(at)
     }
@@ -172,6 +173,9 @@ impl Review {
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let t = &self.text;
         let mut i = self.cursor;
+        if matches!(c, 'h' | 'l' | 'w' | 'b' | 'e') {
+            self.anchor.get_or_insert(i);
+        }
         match c {
             'j' | 'k' | 'V' => {
                 let dest = match c {
@@ -255,13 +259,14 @@ impl Viewer {
         if !r.active() && r.doc.notes.is_empty() {
             r.text.clear();
             r.blocks.clear();
+            r.targets.clear();
             return;
         }
-        (r.text, r.blocks) = self.engine.review_text();
+        (r.text, r.blocks, r.targets) = self.engine.review_text();
         r.visual = false;
         r.index = r.index.min(r.doc.notes.len().saturating_sub(1));
         for i in 0..r.doc.notes.len() {
-            let found = r.locate(&self.layout, &r.doc.notes[i]).and_then(|(a, b)| r.lines(&self.layout, a, b));
+            let found = r.locate(&r.doc.notes[i]).and_then(|(a, b)| r.lines(a, b));
             let n = &mut r.doc.notes[i];
             n.detached = found.is_none();
             if let Some(lines) = found {
@@ -275,7 +280,7 @@ impl Viewer {
         let mut shown: Vec<(Rect, String, usize)> = vec![];
         for (i, n) in r.doc.notes.iter().enumerate() {
             if !n.detached
-                && let Some(b) = self.layout.blocks.iter().find(|b| b.start == n.lines[0])
+                && let Some(b) = r.targets.iter().find(|b| b.start == n.lines[0])
             {
                 if let Some((_, label, _)) = shown.iter_mut().find(|(rect, _, _)| rect[1] == b.top) {
                     if !label.ends_with('+') {
@@ -294,7 +299,7 @@ impl Viewer {
         let (top, _) = self.view_css();
         let r = &mut self.review;
         if r.text.is_empty() {
-            (r.text, r.blocks) = self.engine.review_text();
+            (r.text, r.blocks, r.targets) = self.engine.review_text();
         }
         r.message.clear();
         match cmd {
@@ -316,7 +321,7 @@ impl Viewer {
                 if !forward {
                     order.reverse();
                 }
-                let line = position::capture(&self.layout.blocks, top).map_or(0, |a| a.line);
+                let line = position::capture(&r.targets, top).map_or(0, |a| a.line);
                 let current = r.doc.notes.get(r.index).filter(|n| !n.detached && self.engine.has_selection() && self.engine.selection_text() == n.quote);
                 let next = current.and_then(|_| order.iter().position(|&(_, i)| i == r.index)).and_then(|i| order.get(i + 1).or(order.first()));
                 if let Some(&(_, i)) = next.or_else(|| order.iter().find(|(l, _)| if forward { *l > line } else { *l < line })).or(order.first()) {
@@ -328,7 +333,7 @@ impl Viewer {
                 }
             }
             _ => {
-                let Some((a, _)) = r.blocks.iter().zip(&self.layout.blocks).filter(|((a, b), _)| a < b).find(|(_, b)| b.top + b.height > top).map(|(&x, _)| x) else {
+                let Some((a, _)) = r.blocks.iter().zip(&r.targets).filter(|((a, b), _)| a < b).find(|(_, b)| b.top + b.height > top).map(|(&x, _)| x) else {
                     self.notify("No selectable text");
                     return false;
                 };
@@ -357,7 +362,7 @@ impl Viewer {
     fn focus_note(&mut self) {
         let r = &self.review;
         if let Some(n) = r.doc.notes.get(r.index)
-            && let Some((a, b)) = r.locate(&self.layout, n)
+            && let Some((a, b)) = r.locate(n)
         {
             if let Some(rect) = self.engine.text_rect(a, b) {
                 self.app.scroll = self.row_of(rect[1]).min(self.app.max_scroll());
@@ -370,7 +375,7 @@ impl Viewer {
     fn compose(&mut self) {
         let r = &mut self.review;
         let Some((a, b)) = self.engine.selection_range() else { return };
-        let Some(lines) = r.lines(&self.layout, a, b) else { return };
+        let Some(lines) = r.lines(a, b) else { return };
         let quote = self.engine.selection_text();
         if quote.trim().is_empty() {
             return;
@@ -445,6 +450,11 @@ impl Viewer {
             }
             return true;
         }
+        let k = match k {
+            Key::Left => Key::Char('h'),
+            Key::Right => Key::Char('l'),
+            _ => k,
+        };
         match k {
             Key::Esc | Key::Ctrl('c') => {
                 r.visual = false;
@@ -468,7 +478,7 @@ impl Viewer {
         let r = &mut self.review;
         let q: Vec<_> = r.find.take().expect("two jump characters").chars().collect();
         r.hits.clear();
-        for (&(a, b), block) in r.blocks.iter().zip(&self.layout.blocks) {
+        for (&(a, b), block) in r.blocks.iter().zip(&r.targets) {
             if block.top >= top + h || block.top + block.height <= top {
                 continue;
             }
@@ -519,7 +529,7 @@ impl Viewer {
             }
             Key::Enter if !text.trim().is_empty() => {
                 let mut n = r.draft.take().expect("composer open");
-                if let Some(lines) = r.locate(&self.layout, &n).and_then(|(a, b)| r.lines(&self.layout, a, b)) {
+                if let Some(lines) = r.locate(&n).and_then(|(a, b)| r.lines(a, b)) {
                     n.lines = lines;
                 } else {
                     n.detached = true;
@@ -710,7 +720,16 @@ impl Viewer {
         } else if r.labels.is_some() {
             " Choose label · Esc cancel".into()
         } else {
-            format!(" VISUAL {}· f jump · j/k blocks · v extend · Enter comment · Esc cancel", if r.count == 0 { String::new() } else { format!("{} ", r.count) })
+            let (a, b) = r.range();
+            let mode = if r.block {
+                "BLOCK".into()
+            } else if b - a == 1 {
+                "VISUAL · 1 char".into()
+            } else {
+                format!("VISUAL · {} chars", b - a)
+            };
+            let count = if r.count == 0 { String::new() } else { format!(" {}", r.count) };
+            format!(" {mode}{count} · h/l extend · j/k items · f jump · V block · Enter comment")
         };
         line(rows, cols, &status, false);
     }
@@ -746,10 +765,19 @@ mod tests {
     #[test]
     fn ambiguous_and_removed_quotes_detach() {
         let mut r = Review { text: "retry failed requests retry failed requests".chars().collect(), blocks: vec![(0, 43)], ..Default::default() };
-        let layout = Layout { blocks: vec![crate::render::engine::Block { start: 1, end: 1, top: 0., height: 10. }], ..Default::default() };
-        assert!(r.locate(&layout, &note()).is_none());
+        r.targets.push(crate::render::engine::Block { start: 1, end: 1, top: 0., height: 10. });
+        assert!(r.locate(&note()).is_none());
         r.text.clear();
-        assert!(r.locate(&layout, &note()).is_none());
+        assert!(r.locate(&note()).is_none());
+    }
+    #[test]
+    fn extend_backwards_and_shrink() {
+        let mut r = Review { text: "abcdef".chars().collect(), cursor: 4, ..Default::default() };
+        r.motion('h');
+        r.motion('h');
+        assert_eq!(r.range(), (2, 5));
+        r.motion('l');
+        assert_eq!(r.range(), (3, 5));
     }
     #[test]
     fn select_phrase() {

@@ -92,6 +92,8 @@ pub struct Snapshot<B> {
     pub rgba: B,
 }
 
+pub(crate) type ReviewText = (Vec<char>, Vec<(usize, usize)>, Vec<Block>);
+
 pub struct Engine {
     frame: Cell<Frame>,
     smooth: bool,
@@ -663,9 +665,34 @@ impl Engine {
         changed.into_iter().filter(|(a, b)| a < b).filter_map(|(a, b)| extent(st, a, b)).map(|(top, bottom)| self.css((0.0, top, w, bottom - top))).collect()
     }
 
-    pub fn review_text(&self) -> (Vec<char>, Vec<(usize, usize)>) {
+    /// Split the review targets without changing the blocks used to restore scroll positions.
+    pub(crate) fn review_text(&self) -> ReviewText {
         let st = self.st.borrow();
-        (st.page.text.clone(), st.page.blocks.iter().map(|b| b.tx).collect())
+        let p = &st.page;
+        let mut ranges = Vec::new();
+        let mut blocks = Vec::new();
+        let mut items = p.list_starts.iter().copied().peekable();
+        for b in &p.blocks {
+            let (mut start, mut at, mut top) = (b.start, b.tx.0, b.top);
+            let mut push = |line, from, y: f32, end, mut to, bottom: f32| {
+                while to > from && p.text[to - 1] == '\n' {
+                    to -= 1;
+                }
+                if from < to {
+                    ranges.push((from, to));
+                    blocks.push(Block { start: line, end, top: f64::from(y) / self.scale(), height: f64::from(bottom - y) / self.scale() });
+                }
+            };
+            while let Some((line, offset, y)) = items.next_if(|item| item.1 < b.tx.1) {
+                if offset < at || line < start || line > b.end {
+                    continue;
+                }
+                push(start, at, top, line.saturating_sub(1).max(start), offset, y);
+                (start, at, top) = (line, offset, y);
+            }
+            push(start, at, top, b.end, b.tx.1, b.top + b.h);
+        }
+        (p.text.clone(), ranges, blocks)
     }
 
     pub fn selection_range(&self) -> Option<(usize, usize)> {

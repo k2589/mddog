@@ -185,6 +185,8 @@ pub struct SourceRow {
 #[derive(Default)]
 pub struct Page {
     pub blocks: Vec<SrcBlock>,
+    /// Source line, text offset and top of each list item, including nested items.
+    pub list_starts: Vec<(u32, usize, f32)>,
     pub w: f32,
     pub h: f32,
     pub items: Vec<Item>,

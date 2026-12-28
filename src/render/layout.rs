@@ -642,6 +642,7 @@ impl<'a> Layouter<'a> {
             let lh = tc.size * tc.lh;
             let base = y0 + (lh - (asc + desc)) / 2.0 + asc;
             let cx = x + ind;
+            self.page.list_starts.push((it.line, self.page.text.len(), y0));
             self.mark(it.line);
             let marker = self.page.items.len();
             match (it.task, start) {

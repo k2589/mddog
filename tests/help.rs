@@ -2212,6 +2212,10 @@ const RETINA: (&str, &str) = ("MDDOG_DISPLAY_SCALE", "2");
 /// Sends `mouse` with `copy_on_select` set to `on`, and waits for a copy when `copies` says one should come. Returns
 /// the text of each OSC 52 copy the viewer wrote, and what it sent to a stand-in copy command.
 fn mouse_copies(on: bool, mouse: &[u8], copies: bool) -> (Vec<String>, String) {
+    review_copies("alpha beta gamma\n\ndelta epsilon zeta\n", on, mouse, copies)
+}
+
+fn review_copies(src: &str, on: bool, mouse: &[u8], copies: bool) -> (Vec<String>, String) {
     let dir = scratch(&format!("select-{on}-{}", mouse.len()));
     std::fs::write(dir.join("mddog/config.toml"), format!("copy_on_select = {on}\n")).unwrap();
     let bin = dir.join("bin");
@@ -2221,7 +2225,7 @@ fn mouse_copies(on: bool, mouse: &[u8], copies: bool) -> (Vec<String>, String) {
     std::fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let file = dir.join("a.md");
-    std::fs::write(&file, "alpha beta gamma\n\ndelta epsilon zeta\n").unwrap();
+    std::fs::write(&file, src).unwrap();
     let env = [("XDG_CONFIG_HOME", dir.to_str().unwrap()), ("PATH", &path), ("DISPLAY", ":0"), ("WAYLAND_DISPLAY", ""), RETINA];
     let Viewer { mut child, mut tty, out } = open(file.to_str().unwrap(), 80, &env);
     wait_for(&out, 0, b"a=p,");
@@ -2257,6 +2261,35 @@ fn mouse_copies(on: bool, mouse: &[u8], copies: bool) -> (Vec<String>, String) {
 const COPY_COMMAND: &str = if cfg!(target_os = "macos") { "pbcopy" } else { "xclip" };
 
 const DRAG: &[u8] = b"\x1b[<0;2;1M\x1b[<32;40;3M\x1b[<32;79;6M\x1b[<0;79;6m";
+
+#[test]
+fn review_shows_the_range_length_as_arrows_extend_and_shrink_it() {
+    let Viewer { mut child, mut tty, out } = open(GFM, 80, &[RETINA]);
+    wait_for(&out, 0, b"a=p,");
+    tty.write_all(b"v").unwrap();
+    let start = wait_for(&out, 0, b"h/l extend");
+    tty.write_all(b"\x1b[C\x1b[C").unwrap();
+    let extended = wait_for(&out, start, b"3 chars");
+    tty.write_all(b"\x1b[D").unwrap();
+    wait_for(&out, extended, b"2 chars");
+    tty.write_all(b"\x03q").unwrap();
+    assert_eq!(exits_within(&mut child, LIMIT), Some(true));
+}
+
+#[test]
+fn review_selects_list_items_and_character_ranges() {
+    let src = "1. First task\n2. Second task\n   - Nested child\n3. Third task\n";
+    let (_, clip) = review_copies(src, false, b"vj\rItem\rvjj\rChild\rvj3l\rPart\rMyq", true);
+    assert!(clip.contains("Lines 2–2\n\n> Second task\n\nItem"), "{clip:?}");
+    assert!(clip.contains("Lines 3–3\n\n> Nested child\n\nChild"), "{clip:?}");
+    assert!(clip.contains("Lines 2–2\n\n> Seco\n\nPart"), "{clip:?}");
+}
+
+#[test]
+fn review_distinguishes_repeated_tasks() {
+    let (_, clip) = review_copies("- [ ] Same\n- [x] Same\n", false, b"vj\rDone\rMyq", true);
+    assert!(clip.contains("Lines 2–2\n\n> Same\n\nDone"), "{clip:?}");
+}
 
 #[test]
 fn review_copies_keyboard_and_mouse_comments_together() {
