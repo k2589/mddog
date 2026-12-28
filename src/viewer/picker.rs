@@ -504,9 +504,9 @@ impl Picker {
         got
     }
 
-    /// Sorts the items, newest first, and filters them again, keeping the selected file selected.
+    /// The top row stays selected until the user moves or scrolls, since a later batch can hold a newer file.
     fn resort(&mut self) {
-        let keep = self.selected().map(Path::to_path_buf);
+        let keep = self.selected().filter(|_| self.sel > 0 || self.preview_rows() > 0).map(Path::to_path_buf);
         self.items.sort_by(|a, b| b.mtime.cmp(&a.mtime).then_with(|| a.rel.cmp(&b.rel)));
         self.filter();
         if let Some(i) = keep.and_then(|k| self.rows.iter().position(|r| self.items[r.item].path == k)) {
@@ -968,6 +968,24 @@ mod tests {
         p.items.extend(vec![item("new.md", "", 1)]);
         p.resort();
         assert_eq!(p.selected(), Some(Path::new("/r/b.md")));
+    }
+
+    #[test]
+    fn a_newer_file_in_a_later_batch_takes_the_selection_at_the_top() {
+        let mut p = picker(vec![item("old.md", "", 500)]);
+        p.items.push(item("new.md", "", 10));
+        p.resort();
+        assert_eq!(p.selected(), Some(Path::new("/r/new.md")));
+    }
+
+    #[test]
+    fn a_new_batch_keeps_the_top_file_once_its_preview_scrolled() {
+        let mut p = picker(vec![item("old.md", "", 500)]);
+        p.set_preview_rows(3);
+        p.items.push(item("new.md", "", 10));
+        p.resort();
+        assert_eq!(p.selected(), Some(Path::new("/r/old.md")));
+        assert_eq!(p.preview_rows(), 3);
     }
 
     #[test]

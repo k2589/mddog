@@ -1979,8 +1979,8 @@ fn the_wheel_scrolls_the_list_preview_under_the_pointer() {
     reply.splice(0..0, *b"\x1b[?1016;2$y");
     let trace = dir.join("trace.log");
     let env = [("MDDOG_TRACE", trace.to_str().unwrap()), ("XDG_CONFIG_HOME", dir.to_str().unwrap())];
-    let Viewer { mut child, mut tty, out } = start_replying(env!("CARGO_BIN_EXE_mdd").as_ref(), &[dir.to_str().unwrap()], None, 80, (18, 38), reply, &env, false);
-    select_a(&mut tty, &out, &trace);
+    let Viewer { mut child, mut tty, .. } = start_replying(env!("CARGO_BIN_EXE_mdd").as_ref(), &[dir.to_str().unwrap()], None, 80, (18, 38), reply, &env, false);
+    wait_trace(&trace, "a.md for=");
     // 80 by 40 cells: the list takes rows 4 to 20 and the preview rows 22 to 39. Cell (10, 30) is in the preview.
     tty.write_all(b"\x1b[<65;171;1121M").unwrap();
     wait_trace(&trace, "a.md top=114 ");
@@ -1991,14 +1991,6 @@ fn the_wheel_scrolls_the_list_preview_under_the_pointer() {
     tty.write_all(b"\x03").unwrap();
     let _ = exits_within(&mut child, LIMIT);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Selects `a.md`, the top row. The list keeps the first file it finds selected, and a slow walk can find another first.
-fn select_a(tty: &mut std::fs::File, out: &Mutex<Vec<u8>>, trace: &std::path::Path) {
-    wait_for(out, 0, b"A title");
-    wait_for(out, 0, b"\x1b[c");
-    tty.write_all(b"\x1b[H").unwrap();
-    wait_trace(trace, "a.md for=");
 }
 
 /// A list over `a.md`, newest, and an older `b.md`, in 80 by 40 cells of 18 by 38 px: the list takes rows 4 to 20
@@ -2012,8 +2004,8 @@ fn preview_list(name: &str, a: &str) -> (std::path::PathBuf, std::path::PathBuf,
     std::fs::File::options().write(true).open(&b).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(600)).unwrap();
     let trace = dir.join("trace.log");
     let env = [("MDDOG_TRACE", trace.to_str().unwrap()), ("XDG_CONFIG_HOME", dir.to_str().unwrap())];
-    let mut v = start_replying(env!("CARGO_BIN_EXE_mdd").as_ref(), &[dir.to_str().unwrap()], None, 80, (18, 38), probe_reply((18, 38)), &env, false);
-    select_a(&mut v.tty, &v.out, &trace);
+    let v = start_replying(env!("CARGO_BIN_EXE_mdd").as_ref(), &[dir.to_str().unwrap()], None, 80, (18, 38), probe_reply((18, 38)), &env, false);
+    wait_trace(&trace, "a.md for=");
     (dir, trace, v)
 }
 
