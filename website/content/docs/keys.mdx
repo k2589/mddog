@@ -23,6 +23,27 @@ To move a command to other keys, see [Key bindings](/docs/config#key-bindings) i
 | `Backspace`, `Ctrl-o` | Go back to where you were before a jump, or to the file before |
 | `Tab`, `Ctrl-i` | Go forward again after going back. A new jump clears the way forward, as in a browser |
 
+## Review a document
+
+Press `v` to highlight a block. Move between blocks with `j` and `k`. To pick a phrase, press `f` and type two characters. If several matches are visible, type the label on the one you want. Press `v` again to anchor the selection and extend it with `h`, `l`, `w`, `b`, or `e`. Counts work too. For example, `2e` extends through two more words. Press `V` to select the whole block.
+
+Press `Enter` to write a comment. You can also drag over text with the mouse and press `m`. In the composer, use `Ctrl-o` for a new line, `Enter` to add the comment, and `Esc` to cancel.
+
+Use `[c` and `]c` to visit comments. Press `M` to open the review panel.
+
+| Key | Action |
+|---|---|
+| `j` / `k` | Select a comment |
+| `Enter` | Jump to its passage |
+| `e` / `dd` | Edit or delete the selected comment |
+| `y` | Copy the review as Markdown with quotes and source block lines |
+| `s` | Write the review to the current Markdown file |
+| `Esc` | Close the panel |
+
+Comments stay in memory until you save. A saved review lives in a hidden HTML comment at the end of the document. Anyone who can read the source can see it. Reopen the file to continue reviewing. Delete all comments and save to remove the section. Piped input supports copying only.
+
+When a passage disappears or a quote is ambiguous after reload, the panel marks it detached. You can still copy the feedback. If another program changes the saved review while you have pending edits, copy your work before reopening the file.
+
 ## Links and buttons
 
 | Key | Does |

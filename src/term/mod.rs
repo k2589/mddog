@@ -475,7 +475,7 @@ pub fn enter(pixel_mouse: bool, title: bool) -> String {
 
 /// Undoes `enter`. Rex keeps no saved titles, so an empty title first gives it back its own.
 pub fn leave(title: bool) -> String {
-    format!("{MOUSE_OFF}{KEYS_OFF}{SCHEME_OFF}\x1b[0m\x1b[2J\x1b[?25h\x1b[?7h\x1b[?1049l{}", if title { "\x1b]2;\x1b\\\x1b[23;0t" } else { "" })
+    format!("\x1b[?2004l{MOUSE_OFF}{KEYS_OFF}{SCHEME_OFF}\x1b[0m\x1b[2J\x1b[?25h\x1b[?7h\x1b[?1049l{}", if title { "\x1b]2;\x1b\\\x1b[23;0t" } else { "" })
 }
 
 /// Sets the window title, which terminals such as Rex show on the tab.
@@ -735,6 +735,13 @@ pub fn parse_input(buf: &mut Vec<u8>, flush_esc: bool) -> Vec<Input> {
                 }
                 break;
             }
+            if b[i..].starts_with(b"\x1b[200~") {
+                let Some(end) = b[i + 6..].windows(6).position(|w| w == b"\x1b[201~") else { break };
+                let paste = String::from_utf8_lossy(&b[i + 6..i + 6 + end]).replace("\r\n", "\n").replace('\r', "\n");
+                keys.extend(paste.chars().filter(|c| !c.is_control() || *c == '\n').map(|c| Input::Key(Key::Char(c))));
+                i += end + 12;
+                continue;
+            }
             let n = b[i + 1];
             if n == b'[' || n == b'O' {
                 let mut j = i + 2;
@@ -985,6 +992,14 @@ mod tests {
         assert_eq!(parse_probe(both).0.dark, Some(true), "the background wins: Ghostty reports the desktop's scheme, not its own colors");
         assert_eq!(parse_probe(b"\x1b[?997;1n\x1b[?62;22c").0.dark, Some(true), "with no background, the scheme report decides");
         assert_eq!(parse_probe(b"\x1b[?62;22c").0.dark, None);
+    }
+
+    #[test]
+    fn multiline_paste_stays_text() {
+        let mut b = b"\x1b[200~a\r\nb".to_vec();
+        assert!(parse_keys(&mut b, true).is_empty());
+        b.extend_from_slice(b"\x1b[201~");
+        assert_eq!(parse_keys(&mut b, true), vec![Key::Char('a'), Key::Char('\n'), Key::Char('b')]);
     }
 
     #[test]

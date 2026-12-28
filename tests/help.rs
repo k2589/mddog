@@ -2259,6 +2259,16 @@ const COPY_COMMAND: &str = if cfg!(target_os = "macos") { "pbcopy" } else { "xcl
 const DRAG: &[u8] = b"\x1b[<0;2;1M\x1b[<32;40;3M\x1b[<32;79;6M\x1b[<0;79;6m";
 
 #[test]
+fn review_copies_keyboard_and_mouse_comments_together() {
+    let keys = [b"vfbeve\rFirst\r".as_slice(), DRAG, b"m\x1b[200~Second\nline\x1b[201~\rMyq"].concat();
+    let (copies, clip) = mouse_copies(false, &keys, true);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(copies[0], clip);
+    assert!(clip.contains("a.md") && clip.contains("Lines 1–1\n\n> beta gamma\n\nFirst"), "{clip:?}");
+    assert!(clip.contains("Lines 1–3") && clip.contains("delta epsilon zeta") && clip.contains("Second\nline"), "{clip:?}");
+}
+
+#[test]
 fn copy_on_select_copies_a_drag() {
     let (copies, clip) = mouse_copies(true, DRAG, true);
     assert_eq!(copies.len(), 1, "{copies:?}");

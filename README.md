@@ -38,6 +38,7 @@
 
 - **Renders GitHub Flavored Markdown:** real fonts, tables, Mermaid diagrams, math, and images
 - **TUI with GUI-like features:** table of contents, find in page, file picker, and live reload
+- **Review:** press `v` to select a passage and `Enter` to comment. Press `M` to copy feedback with `y` or save it in the source with `s`.
 - **Mouse support:** click links and buttons, select text, and scroll with the mouse wheel
 - **Keyboard-first:** Vim-style key bindings to navigate and find text, plus Vimium-style link labels
 - **Configurable themes:** use built-in GitHub and Obsidian themes or write your own

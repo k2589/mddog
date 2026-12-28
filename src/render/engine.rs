@@ -81,6 +81,7 @@ pub enum Select {
     /// From the anchor point to the focus point.
     Range(f64, f64, f64, f64),
     Word(f64, f64),
+    Text(usize, usize),
     Clear,
 }
 
@@ -651,6 +652,7 @@ impl Engine {
                 p.zip(q).map(|(p, q)| dragged(&p, &q))
             }
             Select::Word(x, y) => hit_char(st, self.px(x), self.px(y)).map(|h| word_at(&st.page.text, h.at)),
+            Select::Text(a, b) => (a < b && b <= st.page.text.len()).then_some((a, b)),
             Select::Clear => None,
         };
         let changed = match (old, st.sel) {
@@ -659,6 +661,19 @@ impl Engine {
         };
         let w = st.page.w;
         changed.into_iter().filter(|(a, b)| a < b).filter_map(|(a, b)| extent(st, a, b)).map(|(top, bottom)| self.css((0.0, top, w, bottom - top))).collect()
+    }
+
+    pub fn review_text(&self) -> (Vec<char>, Vec<(usize, usize)>) {
+        let st = self.st.borrow();
+        (st.page.text.clone(), st.page.blocks.iter().map(|b| b.tx).collect())
+    }
+
+    pub fn selection_range(&self) -> Option<(usize, usize)> {
+        self.st.borrow().sel
+    }
+
+    pub fn text_rect(&self, a: usize, b: usize) -> Option<Rect> {
+        self.rects_of(&mut self.st.borrow_mut(), a, b).first().copied()
     }
 
     pub fn selection_text(&self) -> String {

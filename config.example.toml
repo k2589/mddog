@@ -91,7 +91,8 @@ show_by_default = true
 # (the line_down and line_up keys step, Space previews, Enter saves, Esc cancels).
 # Commands: line_down, line_up, half_down, half_up, screen_down, screen_up, top, bottom,
 # scroll_left, scroll_right, back, forward, find, next_match, prev_match, toggle_toc, next_section,
-# prev_section, toc_down, toc_up, file_picker, edit, copy_source, link_labels, toggle_wrap, toggle_gutter,
+# prev_section, toc_down, toc_up, file_picker, visual, comment, review, next_comment, prev_comment,
+# edit, copy_source, link_labels, toggle_wrap, toggle_gutter,
 # theme_picker, reload, help, quit, preview_line_down, preview_line_up, preview_screen_down,
 # preview_screen_up.
 # [keys]

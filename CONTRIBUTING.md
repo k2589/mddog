@@ -27,7 +27,7 @@ A Markdown file is untrusted input:
 - Local links and images stay inside one root: the nearest folder with `.git`, else the home folder, else the file's own folder. Compare canonical paths, so a symlink or `..` can't leave it.
 - Only `render::remote` uses the network. It refuses private and reserved addresses, checks each redirect, and connects only to the addresses it checked.
 - Text drawn in terminal cells has its control characters replaced, so a file can't inject escape sequences.
-- mddog never writes the file it shows.
+- Only an explicit save in the review panel may write the displayed Markdown file. Validate the hidden review section and check the file for concurrent changes before replacing it.
 
 Comment code only to say why, when the names, structure, and tests can't show it. Keep a comment to a line or two.
 

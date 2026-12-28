@@ -144,6 +144,7 @@ pub struct Entry {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    Review(Cmd),
     Scroll,
     /// A scroll that may glide: a jump of several rows from a key.
     Glide,
@@ -778,6 +779,7 @@ impl App {
             Cmd::NextMatch => self.next(),
             Cmd::PrevMatch => self.prev(),
             Cmd::Quit => vec![Action::Quit],
+            Cmd::Visual | Cmd::Comment | Cmd::Review | Cmd::NextComment | Cmd::PrevComment => vec![Action::Review(cmd)],
             Cmd::Edit => vec![Action::Editor],
             Cmd::LinkLabels => vec![Action::StartLabels],
             Cmd::CopySource => vec![Action::Copy],
@@ -1225,7 +1227,7 @@ mod tests {
 
     #[test]
     fn less_only_keys_do_nothing() {
-        for k in [Key::Char('b'), Key::Char('v'), Key::Char('Q')] {
+        for k in [Key::Char('b'), Key::Char('Q')] {
             let mut a = app(100, 20);
             a.scroll = 40;
             assert_eq!(a.handle(k), vec![], "{k:?}");
@@ -2546,10 +2548,7 @@ mod tests {
             "Enter" => one(Key::Enter),
             "Esc" => one(Key::Esc),
             "Cmd-c" | "Super-c" => one(Key::Copy),
-            "gg" | "]]" | "[[" => {
-                let c = name.chars().next().unwrap();
-                Some(vec![Key::Char(c), Key::Char(c)])
-            }
+            "gg" | "]]" | "[[" | "]c" | "[c" => Some(name.chars().map(Key::Char).collect()),
             _ => {
                 if let Some(c) = name.strip_prefix("Ctrl-") {
                     return one(Key::Ctrl(c.chars().next().unwrap()));

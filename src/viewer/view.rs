@@ -1,3 +1,4 @@
+mod review;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -321,6 +322,7 @@ pub struct Viewer {
     drag: Option<Drag>,
     bar_held: bool,
     last_press: Option<(Instant, u16, u16)>,
+    review: review::Review,
     targets: Vec<Rect>,
     /// The pointer shape last sent with OSC 22.
     pointer: &'static str,
@@ -561,6 +563,7 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
         drag: None,
         bar_held: false,
         last_press: None,
+        review: Default::default(),
         targets: vec![],
         pointer: DEFAULT_POINTER,
         hover_at: None,
@@ -860,6 +863,7 @@ impl Viewer {
                 self.hover_at = Some((self.spot(x, y), u32::MAX));
                 false
             }
+            Event::Key(k) if self.review.active() => self.review_key(k),
             Event::Key(k) if self.listing => {
                 trace::log(format_args!("key {k:?}"));
                 if let Key::Mouse(_, x, y) | Key::WheelUp(x, y) | Key::WheelDown(x, y) | Key::WheelLeft(x, y) | Key::WheelRight(x, y) = k {
@@ -882,7 +886,7 @@ impl Viewer {
                         self.listing = false;
                         self.report();
                         self.end_preview();
-                        if !self.page_stale && !self.theme_stale() && self.app.toc_cols(self.size.cols) == self.img_col {
+                        if !self.page_stale && !self.theme_stale() && self.sidebar_width() == self.img_col {
                             return true;
                         }
                         self.rerender_keep();
@@ -985,6 +989,7 @@ impl Viewer {
                 self.draw_chrome();
                 false
             }
+            Action::Review(cmd) => self.review_start(cmd),
             Action::Quit => {
                 self.user_quit();
                 false
@@ -1096,6 +1101,7 @@ impl Viewer {
             Action::Labels => self.draw_labels(),
             Action::EndLabels => {
                 let rects = self.engine.set_labels(&[], 0.0, 0.0);
+                self.markers();
                 self.redraw(&rects)
             }
             Action::Follow(i) => {
@@ -1551,7 +1557,7 @@ impl Viewer {
     }
 
     fn viewport_rows(&self) -> u32 {
-        chrome::view_rows(self.size.rows) as u32
+        chrome::view_rows(self.size.rows.saturating_sub(self.composer_rows())) as u32
     }
 
     fn scroll_px(&self) -> u32 {
@@ -1709,7 +1715,7 @@ impl Viewer {
     }
 
     fn refit(&mut self) {
-        if !self.theme_stale() && self.app.toc_cols(self.size.cols) == self.img_col {
+        if !self.theme_stale() && self.sidebar_width() == self.img_col {
             self.draw_chrome();
         } else {
             self.rerender_keep();
@@ -1778,6 +1784,7 @@ impl Viewer {
         self.theme = theme;
         self.app.collapse();
         self.touched = false;
+        self.review_load(&src);
         self.engine.load(&src, &base, self.frame(css_width), theme, config::get().callouts);
         self.settle_scale();
         trace::mark("page loaded");
@@ -1792,7 +1799,7 @@ impl Viewer {
         let landing = self.land_on.take().and_then(|land| self.land_y(&land)).map_or(0, |y| self.px_of(y));
         self.settle_at(anchor.map(|a| position::Anchor { line: line(a.line), offset: a.offset }), landing);
         self.restore_history(&history, line);
-        if self.app.toc_cols(self.size.cols) != toc {
+        if self.sidebar_width() != toc {
             self.rerender_keep();
             return;
         }
@@ -1867,7 +1874,7 @@ impl Viewer {
     fn fit(&mut self) -> (u16, f64) {
         let before = (self.size, self.img_col);
         self.take_size();
-        let toc = self.app.toc_cols(self.size.cols);
+        let toc = self.sidebar_width();
         self.img_col = toc;
         self.img_cols = self.size.cols.saturating_sub(toc).max(1);
         // Some terminals draw the old text over the new tiles, or keep it at rows the status row left.
@@ -1893,7 +1900,7 @@ impl Viewer {
         self.stale_hover();
         self.settle_at(anchor, 0);
         self.restore_history(&history, |l| l);
-        if self.app.toc_cols(self.size.cols) != toc {
+        if self.sidebar_width() != toc {
             self.rerender_keep();
             return true;
         }
@@ -1929,6 +1936,7 @@ impl Viewer {
             self.engine.set_labels(&[], 0.0, 0.0);
         }
         self.layout = self.engine.layout();
+        self.review_measure();
         self.doc_px = (self.layout.height * self.scale).ceil() as u32;
         if trace::enabled() {
             trace::mark(&format!("page height {} px, width {} px", self.layout.height, f64::from(u32::from(self.img_cols) * self.cell_w) / self.scale));
@@ -2171,7 +2179,14 @@ impl Viewer {
 
     fn chrome_into(&self, out: &mut String) {
         let from = out.len();
-        self.chrome().draw(out);
+        let mut chrome = self.chrome();
+        let name;
+        if self.review.count() > 0 {
+            name = format!("{} comments · {}", self.review.count(), self.name);
+            chrome.name = &name;
+        }
+        chrome.draw(out);
+        self.review_draw(out);
         if let Some(version) = self.probe.kitty() {
             let panel = kitty_order::Panel::Chrome { status: self.size.rows };
             kitty_order::reorder(out, from, version, panel);
@@ -2423,6 +2438,11 @@ impl Viewer {
 
     /// A quit the user asked for, unlike a signal or a lost terminal.
     fn user_quit(&mut self) {
+        if self.review.warn() {
+            self.review.quit = true;
+            self.draw_chrome();
+            return;
+        }
         if self.sent != Sent::Clear {
             self.clear_report();
         }
@@ -2533,6 +2553,7 @@ impl Viewer {
 
     fn switch(&mut self, file: PathBuf, stdin: bool, code: bool, name: String, bytes: Vec<u8>, at: Option<Place>) {
         self.base = crate::render::images::base_dir(&file, stdin);
+        self.review.switch(&self.file, &file);
         (self.file, self.stdin, self.code, self.name) = (file, stdin, code, name);
         self.matches.clear();
         self.late = None;

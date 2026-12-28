@@ -649,7 +649,7 @@ fn follow(path: &Path) -> PathBuf {
     target
 }
 
-fn replace(path: &Path, old: &str, text: &str) -> std::io::Result<()> {
+pub(crate) fn replace(path: &Path, old: &str, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let target = follow(path);
