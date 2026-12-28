@@ -254,6 +254,8 @@ export function useInView<T extends Element>() {
  */
 export function useLoop<T extends { ms: number }>(steps: T[], pace = 1, active = true, still?: T): T {
   const [i, setI] = useState<number | null>(null);
+  // With reduced motion, a new `still` object each render would loop usePointer forever.
+  const [held] = useState(still);
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (!active) {
@@ -270,7 +272,7 @@ export function useLoop<T extends { ms: number }>(steps: T[], pace = 1, active =
     next();
     return () => clearTimeout(timer);
   }, [steps, pace, active]);
-  return i === null ? (still ?? steps[steps.length - 1]) : steps[i];
+  return i === null ? (held ?? steps[steps.length - 1]) : steps[i];
 }
 
 /** How long a copy button shows its check, as COPY_FEEDBACK in src/viewer/view.rs. */
