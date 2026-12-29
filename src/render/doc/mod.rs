@@ -335,7 +335,7 @@ struct Builder {
     /// A code block's language, text and first content line.
     code: Option<(String, String, u32)>,
     table: Option<TableBuilder>,
-    foot_order: Vec<String>,
+    foot_nums: HashMap<String, usize>,
     foots: HashMap<String, Vec<Block>>,
     skip: Option<String>,
     in_summary: bool,
@@ -1198,7 +1198,7 @@ pub fn parse_for(src: &str, callouts: Callouts, dark: bool) -> Doc {
         links: vec![],
         code: None,
         table: None,
-        foot_order: vec![],
+        foot_nums: HashMap::new(),
         foots: HashMap::new(),
         skip: None,
         in_summary: false,
@@ -1288,16 +1288,10 @@ pub fn parse_for(src: &str, callouts: Callouts, dark: bool) -> Doc {
     }
     let mut root = b.pop_frame();
     lines.truncate(root.blocks.len());
-    if !b.foot_order.is_empty() {
-        let mut v = vec![];
-        for (i, l) in b.foot_order.iter().enumerate() {
-            if let Some(bl) = b.foots.remove(l) {
-                v.push((i + 1, l.clone(), bl));
-            }
-        }
-        if !v.is_empty() {
-            root.blocks.push(Block::Footnotes(v));
-        }
+    let mut notes: Vec<_> = b.foot_nums.into_iter().filter_map(|(l, n)| b.foots.remove(&l).map(|bl| (n, l, bl))).collect();
+    if !notes.is_empty() {
+        notes.sort_unstable_by_key(|&(n, ..)| n);
+        root.blocks.push(Block::Footnotes(notes));
     }
     while lines.len() < root.blocks.len() {
         lines.push(None);
@@ -1728,13 +1722,8 @@ impl Builder {
             Event::InlineHtml(h) => b.html(&h),
             Event::FootnoteReference(l) => {
                 let l = l.to_string();
-                let n = match b.foot_order.iter().position(|x| *x == l) {
-                    Some(p) => p + 1,
-                    None => {
-                        b.foot_order.push(l.clone());
-                        b.foot_order.len()
-                    }
-                };
+                let next = b.foot_nums.len() + 1;
+                let n = *b.foot_nums.entry(l.clone()).or_insert(next);
                 b.inl.push(Inline::FootRef(n, l));
             }
             Event::SoftBreak => {
@@ -1965,5 +1954,12 @@ after
         let src = "# T\n\npara\n\n- a\n- b\n";
         assert_eq!(lines(&src.replace('\n', "\r\n")), lines(src));
         assert_eq!((parse(src).line_count, parse(&src.replace('\n', "\r\n")).line_count, parse("a\nb").line_count, parse("").line_count), (6, 6, 2, 1));
+    }
+
+    #[test]
+    fn footnotes_number_by_first_citation() {
+        let doc = parse("a[^z] b[^gone] c[^a] d[^z]\n\n[^a]: A\n[^z]: Z\n[^unused]: U\n");
+        let Some(Block::Footnotes(notes)) = doc.blocks.last() else { panic!("no footnotes") };
+        assert_eq!(notes.iter().map(|(n, l, _)| (*n, l.as_str())).collect::<Vec<_>>(), [(1, "z"), (2, "a")]);
     }
 }
