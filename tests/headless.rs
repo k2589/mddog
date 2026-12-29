@@ -125,6 +125,86 @@ fn a_change_brings_the_tiles_in_view_with_the_new_page() {
     assert_eq!(numbers(h.next()["tiles"].as_array().unwrap()), [0]);
 }
 
+fn files(tiles: &[Value]) -> Vec<PathBuf> {
+    let of = |v: &Value| v["file"].as_str().map(PathBuf::from);
+    let mut f: Vec<PathBuf> = tiles.iter().flat_map(|t| [of(t), of(&t["small"])]).flatten().collect();
+    f.sort();
+    f.dedup();
+    f
+}
+
+fn on_disk(dir: &Path) -> Vec<PathBuf> {
+    let mut f: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    f.sort();
+    f
+}
+
+fn sorted(line: &Value) -> Vec<Value> {
+    let mut t = line["tiles"].as_array().unwrap().clone();
+    t.sort_by_key(|t| t["tile"].as_u64());
+    t
+}
+
+fn numbered(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("line {i}\n\n")).collect()
+}
+
+#[test]
+fn an_edit_keeps_the_files_of_the_tiles_it_left_alone() {
+    for args in [&["40"][..], &["40", "--webp"]] {
+        let mut lines = numbered(600);
+        let mut h = Headless::start(&format!("kept{}", args.len()), &lines.concat(), args, |_, _| {});
+        h.next();
+        let mut old = h.draw(&[0, 1, 2]);
+        old.sort_by_key(|t| t["tile"].as_u64());
+        lines[0] = "edited\n\n".into();
+        h.write(&lines.concat());
+        let new = sorted(&h.next());
+        assert_eq!(numbers(&new), [0, 1, 2]);
+        assert_ne!(new[0]["file"], old[0]["file"], "the edited tile is stale");
+        assert_eq!(new[1..], old[1..], "tiles that look the same were encoded again");
+    }
+}
+
+#[test]
+fn a_tile_file_lasts_one_page_past_its_last_use() {
+    let mut lines = numbered(600);
+    let mut h = Headless::start("last", &lines.concat(), &["40", "--webp"], |_, _| {});
+    h.next();
+    let mut before = h.draw(&[0, 1, 2, 3]);
+    let dir = tiles_dir(&before[0]);
+    for (i, rows) in [600, 600, 600, 5, 600, 5, 5, 600].into_iter().enumerate() {
+        lines[0] = format!("edit {i}\n\n");
+        h.write(&lines[..rows].concat());
+        let now = sorted(&h.next());
+        let used = files(&[before, now.clone()].concat());
+        // The old files go right after the line is out.
+        for _ in 0..100 {
+            if on_disk(&dir) == used {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(on_disk(&dir), used, "after edit {i}");
+        before = now;
+    }
+}
+
+#[test]
+fn a_tile_whose_file_is_gone_is_drawn_again() {
+    let mut lines = numbered(600);
+    let mut h = Headless::start("gone", &lines.concat(), &["40"], |_, _| {});
+    h.next();
+    for f in files(&h.draw(&[0, 1])) {
+        std::fs::remove_file(f).unwrap();
+    }
+    lines[0] = "edited\n\n".into();
+    h.write(&lines.concat());
+    for f in files(&sorted(&h.next())) {
+        assert!(f.exists(), "{} is missing", f.display());
+    }
+}
+
 #[test]
 fn a_file_that_comes_back_is_drawn_again() {
     let mut h = Headless::start("back", "# one\n", &["40"], |_, _| {});

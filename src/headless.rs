@@ -1,4 +1,6 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::BuildHasher;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +32,7 @@ enum Event {
     /// The file or the config changed.
     Changed,
     Want(Vec<u32>),
-    Drawn(u64, Result<OutTile, String>),
+    Drawn(u64, u64, Result<OutTile, String>),
     Closed,
 }
 
@@ -112,6 +114,9 @@ pub fn run(file: PathBuf, cols: u16, webp: bool) -> i32 {
         asked: HashSet::new(),
         busy: 0,
         held: None,
+        kept: HashMap::new(),
+        pixels: RandomState::new(),
+        shown: HashSet::new(),
         open: true,
     };
     r.refresh();
@@ -159,14 +164,20 @@ struct Renderer {
     busy: usize,
     /// After a change, the tiles that wait for the rest of `want`, so the client swaps pages without a blank.
     held: Option<Vec<OutTile>>,
+    kept: HashMap<u64, OutTile>,
+    /// Keyed at random, so no file can be made whose edited tile hashes like the old one.
+    pixels: RandomState,
+    shown: HashSet<PathBuf>,
     open: bool,
 }
 
 impl Renderer {
-    fn drop_rounds(&self, doomed: impl Fn(u64) -> bool) {
+    /// The client may still read the files of the page before.
+    fn drop_unused(&mut self, before: &HashSet<PathBuf>) {
+        let used = |f: &Path| self.shown.contains(f) || before.contains(f);
+        self.kept.retain(|_, t| used(&t.picture.file));
         for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.split_once('-').and_then(|(g, _)| g.parse::<u64>().ok()).is_some_and(&doomed) {
+            if !used(&e.path()) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -219,8 +230,9 @@ impl Renderer {
                 self.enqueue();
                 self.release();
             }
-            Event::Drawn(round, tile) => {
+            Event::Drawn(round, key, tile) => {
                 self.busy -= 1;
+                let tile = tile.map(|t| self.kept.entry(key).or_insert(t).clone());
                 if round == self.round {
                     match (tile, &mut self.held) {
                         (Ok(t), Some(held)) => held.push(t),
@@ -238,8 +250,9 @@ impl Renderer {
             && self.busy == 0
             && let Some(tiles) = self.held.take()
         {
+            let before = std::mem::take(&mut self.shown);
             self.print(tiles);
-            self.drop_rounds(|g| g + 1 < self.round);
+            self.drop_unused(&before);
         }
     }
 
@@ -249,7 +262,16 @@ impl Renderer {
         self.busy += 1;
         let (round, step) = (self.round, self.tile_rows());
         let (top, n) = (i * step, step.min(self.rows - i * step));
-        let shots = self.page.draw(top, n, self.page.scale).and_then(|bmp| {
+        let sharp = self.page.draw(top, n, self.page.scale);
+        let key = sharp.as_ref().map_or(0, |bmp| self.pixels.hash_one((i, bmp.width, &bmp.rgba)));
+        if let Some(t) = self.kept.get(&key) {
+            // The system may have emptied the temp folder since.
+            if t.files().all(Path::exists) {
+                return self.take(Event::Drawn(round, key, Ok(t.clone())));
+            }
+            self.kept.remove(&key);
+        }
+        let shots = sharp.and_then(|bmp| {
             let low = self.webp.then(|| self.page.draw(top, n, fallback_scale(self.page.scale))).transpose()?;
             Ok((bmp, low))
         });
@@ -257,11 +279,12 @@ impl Renderer {
         // Encoding takes as long as a snapshot or longer, so it runs on other threads while the next is taken.
         std::thread::spawn(move || {
             let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shots.and_then(|(bmp, low)| encode(&dir, round, i, &bmp, low.as_ref()))));
-            let _ = tx.send(Event::Drawn(round, done.unwrap_or_else(|_| Err("can't encode a tile".into()))));
+            let _ = tx.send(Event::Drawn(round, key, done.unwrap_or_else(|_| Err("can't encode a tile".into()))));
         });
     }
 
     fn print(&mut self, tiles: Vec<OutTile>) {
+        self.shown.extend(tiles.iter().flat_map(OutTile::files).map(Path::to_path_buf));
         let (w, h) = self.page.cell;
         let keep = kitty::storage_limit(term::herdr_by_env(), term::rex_by_env()) / kitty::TILE_BYTES;
         let line = Out { protocol: PROTOCOL, keep, page: self.round, rows: self.rows, tile_rows: self.tile_rows(), width: self.cols * w, row_height: h, tiles };
@@ -297,7 +320,7 @@ struct Out {
     tiles: Vec<OutTile>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct OutTile {
     tile: u32,
     #[serde(flatten)]
@@ -307,7 +330,13 @@ struct OutTile {
     small: Option<Picture>,
 }
 
-#[derive(serde::Serialize)]
+impl OutTile {
+    fn files(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(&self.picture).chain(&self.small).map(|p| p.file.as_path())
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
 struct Picture {
     file: PathBuf,
     /// WebP only.
@@ -315,7 +344,7 @@ struct Picture {
     size: Option<Size>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct Size {
     width: usize,
     height: usize,
