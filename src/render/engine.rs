@@ -255,7 +255,6 @@ impl Engine {
             st.matches.clear();
             st.cur = None;
         }
-        self.overlay(st);
     }
 
     /// Waits up to `timeout` for the remote images, then lays out again if any arrived.
@@ -315,21 +314,11 @@ impl Engine {
         // Some fonts draw outside the line's box: stacked accents above it, and tall math or Urdu below.
         let near = |it: &crate::render::page::Item| it.y - it.h / 2.0 <= bottom && it.y + it.h * 1.5 >= top;
         let items: Vec<u32> = page.items.iter().enumerate().filter(|(_, it)| near(it)).map(|(i, _)| i as u32).collect();
+        overlay(&mut st, top, bottom, &items);
         let State { fonts, page, th, ov, .. } = &mut *st;
         let cx = Ctx { page, th, scale: s, ov, smooth: self.smooth, display_p3: self.display_p3.get(), buttons: !self.still.get() };
         raster::render_into(fonts, &cx, top, height, width, &items, scale / self.scale(), dst);
         Some(Snapshot { width, height, rgba })
-    }
-
-    fn overlay(&self, st: &mut State) {
-        let mut marks = vec![];
-        for (i, &(a, b)) in st.matches.clone().iter().enumerate() {
-            for r in match_rects(st, a, b) {
-                marks.push((r.0 + dx(st, r.4), r.1, r.2, r.3, Some(i) == st.cur));
-            }
-        }
-        st.ov.marks = marks;
-        st.ov.sel = st.sel.map(|(a, b)| match_rects(st, a, b).into_iter().map(|r| (r.0 + dx(st, r.4), r.1, r.2, r.3)).collect()).unwrap_or_default();
     }
 
     fn css(&self, r: (f32, f32, f32, f32)) -> Rect {
@@ -341,7 +330,9 @@ impl Engine {
         match_rects(st, a, b).into_iter().map(|r| self.css((r.0 + dx(st, r.4), r.1, r.2, r.3))).collect()
     }
 
-    fn sel_rects(&self, st: &mut State) -> Vec<Rect> {
+    fn sel_rects(&self) -> Vec<Rect> {
+        let mut st = self.st.borrow_mut();
+        let st = &mut *st;
         st.sel.map(|(a, b)| self.rects_of(st, a, b)).unwrap_or_default()
     }
 
@@ -491,12 +482,20 @@ impl Engine {
     }
 
     pub fn search(&self, q: &str, keep: Option<usize>) -> Vec<Vec<Rect>> {
+        self.find(q, keep);
+        let mut st = self.st.borrow_mut();
+        let st = &mut *st;
+        st.matches.clone().into_iter().map(|(a, b)| self.rects_of(st, a, b)).collect()
+    }
+
+    /// Returns each match's top and height.
+    pub fn find(&self, q: &str, keep: Option<usize>) -> Vec<(f64, f64)> {
         let mut st = self.st.borrow_mut();
         let st = &mut *st;
         st.matches = find_all(&st.page.text, q);
         st.cur = (!st.matches.is_empty()).then_some(keep.filter(|&k| k < st.matches.len()).unwrap_or(0));
-        self.overlay(st);
-        st.matches.clone().into_iter().map(|(a, b)| self.rects_of(st, a, b)).collect()
+        let s = self.scale();
+        st.matches.iter().filter_map(|&(a, b)| extent(st, a, b)).map(|(top, bottom)| (f64::from(top) / s, f64::from(bottom - top) / s)).collect()
     }
 
     pub fn search_current(&self, i: usize) -> Vec<Rect> {
@@ -504,10 +503,7 @@ impl Engine {
         let st = &mut *st;
         let mut out = st.cur.and_then(|c| st.matches.get(c).copied()).map(|(a, b)| self.rects_of(st, a, b)).unwrap_or_default();
         st.cur = Some(i);
-        match self.reveal(st, i) {
-            Some(region) => out.push(region),
-            None => self.overlay(st),
-        }
+        out.extend(self.reveal(st, i));
         out.extend(st.cur.and_then(|c| st.matches.get(c).copied()).map(|(a, b)| self.rects_of(st, a, b)).unwrap_or_default());
         out
     }
@@ -535,7 +531,6 @@ impl Engine {
         let mut st = self.st.borrow_mut();
         st.matches.clear();
         st.cur = None;
-        self.overlay(&mut st);
     }
 
     pub fn hover(&self, x: f64, y: f64) -> (Pointer, Vec<Rect>) {
@@ -638,10 +633,18 @@ impl Engine {
 
     /// Changes the selection. Returns how many rects the old selection had, then its rects and the new one's.
     pub fn select(&self, sel: Select) -> (usize, Vec<Rect>) {
+        let mut out = self.sel_rects();
+        let n = out.len();
+        self.reselect(sel);
+        out.extend(self.sel_rects());
+        (n, out)
+    }
+
+    /// Returns only the rows that changed.
+    pub fn reselect(&self, sel: Select) -> Vec<Rect> {
         let mut st = self.st.borrow_mut();
         let st = &mut *st;
-        let mut out = self.sel_rects(st);
-        let n = out.len();
+        let old = st.sel;
         st.sel = match sel {
             Select::Range(ax, ay, fx, fy) => {
                 let (p, q) = (hit_char(st, self.px(ax), self.px(ay)), hit_char(st, self.px(fx), self.px(fy)));
@@ -650,9 +653,12 @@ impl Engine {
             Select::Word(x, y) => hit_char(st, self.px(x), self.px(y)).map(|h| word_at(&st.page.text, h.at)),
             Select::Clear => None,
         };
-        self.overlay(st);
-        out.extend(self.sel_rects(st));
-        (n, out)
+        let changed = match (old, st.sel) {
+            (Some((a, b)), Some((c, d))) if a.max(c) < b.min(d) => vec![(a.min(c), a.max(c)), (b.min(d), b.max(d))],
+            (old, new) => old.into_iter().chain(new).collect(),
+        };
+        let w = st.page.w;
+        changed.into_iter().filter(|(a, b)| a < b).filter_map(|(a, b)| extent(st, a, b)).map(|(top, bottom)| self.css((0.0, top, w, bottom - top))).collect()
     }
 
     pub fn selection_text(&self) -> String {
@@ -762,7 +768,6 @@ impl Engine {
                 *o = (h.start + v * self.scale() as f32).clamp(0.0, h.max);
             }
         }
-        self.overlay(st);
     }
 
     pub fn press(&self, x: f64, y: f64) -> Press {
@@ -814,9 +819,6 @@ impl Engine {
         let n = (st.ov.hoff[i] + d).clamp(0.0, max);
         let moved = (n - st.ov.hoff[i]).abs() > 0.01;
         st.ov.hoff[i] = n;
-        if moved {
-            self.overlay(st);
-        }
         moved
     }
 
@@ -828,8 +830,50 @@ impl Engine {
         let (tx, tw, thumb) = st.page.hscroll[i].track(self.scale() as f32);
         let r = ((x - tx - thumb / 2.0) / (tw - thumb).max(1.0)).clamp(0.0, 1.0);
         st.ov.hoff[i] = r * st.page.hscroll[i].max;
-        self.overlay(st);
     }
+}
+
+/// A page can have 100,000 matches, and measuring text is slow, so each tile measures only its own.
+fn overlay(st: &mut State, top: f32, bottom: f32, items: &[u32]) {
+    st.ov.marks.clear();
+    st.ov.sel.clear();
+    if st.matches.is_empty() && st.sel.is_none() {
+        return;
+    }
+    let texts = items.iter().map(|&i| &st.page.items[i as usize]).filter_map(|it| match it.k {
+        Kind::Text { tx, .. } if tx != NO_TEXT => Some((tx, tx, it.h)),
+        _ => None,
+    });
+    let Some((lo, hi, tall)) = texts.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1), a.2.max(b.2))) else { return };
+    let (i, j) = (st.runs.partition_point(|r| r.0 < lo), st.runs.partition_point(|r| r.0 <= hi));
+    // A box joins the text of its whole line, and small text beside tall text can sit past the edge.
+    let beside = |r: &&(usize, usize, u32)| {
+        let it = &st.page.items[r.2 as usize];
+        it.y <= bottom + 2.0 * tall && it.y + it.h >= top - 2.0 * tall
+    };
+    let i = i - st.runs[..i].iter().rev().take_while(beside).count();
+    let j = j + st.runs[j..].iter().take_while(beside).count();
+    let (lo, hi) = (st.runs[i].0, st.runs[j - 1].0 + st.runs[j - 1].1);
+    let from = st.matches.partition_point(|m| m.1 <= lo);
+    let to = st.matches.partition_point(|m| m.0 < hi);
+    for i in from..to {
+        let (a, b) = st.matches[i];
+        let cur = Some(i) == st.cur;
+        for r in match_rects(st, a, b) {
+            st.ov.marks.push((r.0 + dx(st, r.4), r.1, r.2, r.3, cur));
+        }
+    }
+    if let Some((a, b)) = st.sel {
+        st.ov.sel = match_rects(st, a.max(lo), b.min(hi)).into_iter().map(|r| (r.0 + dx(st, r.4), r.1, r.2, r.3)).collect();
+    }
+}
+
+/// Unlike `match_rects`, this measures no text.
+fn extent(st: &State, a: usize, b: usize) -> Option<(f32, f32)> {
+    let from = st.runs.partition_point(|r| r.0 + r.1 <= a);
+    let items = st.runs[from..].iter().take_while(|r| r.0 < b).filter(|r| r.1 > 0).map(|r| &st.page.items[r.2 as usize]);
+    // A table cell can start above the cell before it, so the first item isn't always the top one.
+    items.map(|it| (it.y, it.y + it.h)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
 
 fn dx(st: &State, clip: u16) -> f32 {
@@ -1102,4 +1146,23 @@ fn find_all(t: &[char], q: &str) -> Vec<(usize, usize)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_places_only_the_boxes_it_shows() {
+        let e = Engine::new(640.0, 2.0, false);
+        let src = format!("```\n{}```\n", "a worker b worker\n".repeat(2000));
+        e.load(&src, Path::new("."), e.frame(), crate::theme::builtin("github-light").unwrap(), doc::Callouts::Github);
+        let h = e.layout().height;
+        assert_eq!(e.find("worker", None).len(), 4000);
+        e.reselect(Select::Range(0.0, 0.0, 640.0, h));
+        assert!(e.snapshot(h / 2.0, 200.0, 2.0, |n| Some(vec![0; n])).is_some());
+        let st = e.st.borrow();
+        assert!((10..100).contains(&st.ov.marks.len()), "{} marks", st.ov.marks.len());
+        assert!((5..50).contains(&st.ov.sel.len()), "{} selection boxes", st.ov.sel.len());
+    }
 }

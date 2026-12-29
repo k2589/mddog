@@ -1575,7 +1575,11 @@ fn engines_with_different_themes_share_a_thread() {
 
 #[test]
 fn a_change_reports_every_pixel_it_changed() {
-    let e = engine(&format!("# Title\n\nalpha beta gamma beta\n\n```\ncode\nmore\nlines\n```\n\n```\n{}\n```\n\n```mermaid\ngraph LR\n  A --> B\n```\n", "x".repeat(400)));
+    let e = engine(&format!(
+        "# Title\n\nalpha beta gamma beta\n\n```\ncode\nmore\nlines\n```\n\n```\n{}\n```\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n| a | b |\n|---|---|\n| short | {} |\n",
+        "x".repeat(400),
+        "wrapped words ".repeat(20)
+    ));
     let h = e.layout().height;
     let code = e.layout().blocks[2];
     let spots = (0..60).flat_map(|dy| (560..640).step_by(4).map(move |x| (f64::from(x), code.top + f64::from(dy))));
@@ -1600,9 +1604,58 @@ fn a_change_reports_every_pixel_it_changed() {
     check("next match", &|| e.search_current(1));
     check("select", &|| e.select(Select::Range(0.0, 0.0, 2000.0, h)).1);
     check("deselect", &|| e.select(Select::Clear).1);
+    let rows = |m: Vec<(f64, f64)>| -> Vec<[f64; 4]> { m.into_iter().map(|(y, h)| [0.0, y, 640.0, h]).collect() };
+    check("find", &|| [rows(e.find("beta", None)), rows(e.find("lines", None))].concat());
+    check("reselect", &|| e.reselect(Select::Range(0.0, 0.0, 300.0, h / 2.0)));
+    check("a longer selection", &|| e.reselect(Select::Range(0.0, 0.0, 300.0, h)));
+    check("a word", &|| e.reselect(Select::Word(30.0, code.top - 20.0)));
+    let short = first_match(&e, "short");
+    check("a table row", &|| e.reselect(Select::Range(short[0], short[1] + 1.0, 640.0, h)));
     check("scroll sideways", &|| e.code_scroll_view(0.0, h, 80.0));
     check("expand", &|| e.expand(0, 0.0, 200.0));
     check("collapse", &|| e.collapse());
+}
+
+#[test]
+fn a_find_covers_the_boxes_of_its_match() {
+    let e = engine("one `two` three\n\n## a <sub>b</sub> c\n\nسلام `npm` 12 34 بعد\n\n| x | one two |\n|---|---|\n| one two three four five six seven | y |\n\none\ntwo\n");
+    e.lay_out(Frame { width: 160.0, ..e.frame() });
+    for q in ["one two", "one two three", "a b c", "b", "سلام npm 12 34", "two three four"] {
+        let boxes = e.search(q, None);
+        assert!(!boxes.is_empty(), "{q} isn't on the page");
+        let found = e.find(q, None);
+        assert_eq!(found.iter().map(|m| m.0).collect::<Vec<_>>(), boxes.iter().map(|b| b[0][1]).collect::<Vec<_>>(), "{q}");
+        assert!(found.iter().zip(&boxes).all(|(m, b)| b.iter().all(|r| r[1] >= m.0 && r[1] + r[3] <= m.0 + m.1 + 0.01)), "{q}: {found:?} {boxes:?}");
+    }
+}
+
+#[test]
+fn a_longer_selection_redraws_only_what_it_gained() {
+    let e = engine(&format!("```\n{}```\n", "a line of text\n".repeat(500)));
+    let h = e.layout().height;
+    let to = |y: f64| e.reselect(Select::Range(60.0, 30.0, 300.0, y));
+    to(h / 2.0);
+    let gained = to(h / 2.0 + 20.0);
+    assert_eq!(gained.len(), 1, "{gained:?}");
+    assert!(gained[0][1] > h / 2.0 - 40.0 && gained[0][3] < 80.0, "{gained:?} of {h}");
+    assert!(to(h / 2.0 + 20.0).is_empty(), "the same selection changed something");
+}
+
+#[test]
+fn a_tile_draws_marks_and_selections_as_the_whole_page_does() {
+    let e = engine(
+        "# <sub>`a`</sub> Big <kbd>K</kbd> <sub><sub>`b`</sub></sub>\n\n# Big <sub>small</sub> `code` big\n\nسلام `npm` 12 34 بعد 漢字 $\\frac{a}{b}$ text\n\n| a b | `c` |\n|---|---|\n| b a<br>a | سلام |\n",
+    );
+    e.reselect(Select::Range(0.0, 0.0, 640.0, 1000.0));
+    for q in ["a", "سلام npm", "big small code"] {
+        e.find(q, None);
+        let (w, whole) = pixels(&e);
+        for y in 0..whole.len() / (w * 4) - 8 {
+            let tile = e.snapshot(y as f64 / 2.0, 4.0, 2.0, |n| Some(vec![0; n])).unwrap();
+            let off = tile.rgba.iter().zip(&whole[y * w * 4..]).any(|(a, b)| a.abs_diff(*b) > ROUNDING);
+            assert!(!off, "{q}: the tile at row {y} differs");
+        }
+    }
 }
 
 /// Where a tile cuts a shape, antialiasing can round its edge otherwise. A glyph left out differs by far more.

@@ -106,10 +106,6 @@ impl Cache {
         }
     }
 
-    pub fn bands(&self) -> bool {
-        self.bands
-    }
-
     pub fn resident(&self) -> usize {
         self.resident
     }

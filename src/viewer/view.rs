@@ -317,7 +317,7 @@ pub struct Viewer {
     stamp: Vec<u8>,
     app: App,
     layout: Layout,
-    matches: Vec<Vec<Rect>>,
+    matches: Vec<(f64, f64)>,
     drag: Option<Drag>,
     bar_held: bool,
     last_press: Option<(Instant, u16, u16)>,
@@ -991,7 +991,7 @@ impl Viewer {
             }
             Action::Search(q) => {
                 self.glide = None;
-                let m = self.engine.search(&q, None);
+                let m = self.engine.find(&q, None);
                 self.set_matches(m);
                 let rows = self.match_rows();
                 for b in self.app.set_matches(rows) {
@@ -1002,7 +1002,7 @@ impl Viewer {
             Action::Current(i) => {
                 let rects = self.engine.search_current(i);
                 self.invalidate(&rects);
-                if let Some(r) = self.matches.get(i).and_then(|m| m.first()) {
+                if let Some(r) = rects.last() {
                     trace::log(format_args!("match {i}/{} rect={:.1},{:.1},{:.1},{:.1}", self.matches.len(), r[0], r[1], r[2], r[3]));
                 }
                 true
@@ -1529,25 +1529,20 @@ impl Viewer {
     }
 
     fn select(&mut self, sel: Select) -> bool {
-        let (n, all) = self.engine.select(sel);
-        if !self.cache.bands() {
-            return self.redraw(&all);
-        }
-        let (before, after) = all.split_at(n.min(all.len()));
+        // A box is as tall as its line, so it can reach a little past the text that changed.
         let row = f64::from(self.cell_h) / self.scale;
-        let rects: Vec<Rect> = changed_rects(before, after).into_iter().map(|r| [r[0], r[1] - row, r[2], r[3] + 2.0 * row]).collect();
-        self.invalidate(&rects);
-        !rects.is_empty()
+        let rects: Vec<Rect> = self.engine.reselect(sel).into_iter().map(|r| [r[0], r[1] - row, r[2], r[3] + 2.0 * row]).collect();
+        self.redraw(&rects)
     }
 
-    fn set_matches(&mut self, m: Vec<Vec<Rect>>) {
-        let all: Vec<Rect> = self.matches.iter().chain(&m).flatten().copied().collect();
+    fn set_matches(&mut self, m: Vec<(f64, f64)>) {
+        let all: Vec<Rect> = self.matches.iter().chain(&m).map(|&(y, h)| [0.0, y, 0.0, h]).collect();
         self.invalidate(&all);
         self.matches = m;
     }
 
     fn match_rows(&self) -> Vec<u32> {
-        self.matches.iter().filter_map(|r| r.first()).map(|r| self.row_of(r[1])).collect()
+        self.matches.iter().map(|m| self.row_of(m.0)).collect()
     }
 
     fn row_of(&self, css_y: f64) -> u32 {
@@ -1923,7 +1918,7 @@ impl Viewer {
         if self.app.query.is_empty() {
             return;
         }
-        self.matches = self.engine.search(&self.app.query, Some(self.app.current));
+        self.matches = self.engine.find(&self.app.query, Some(self.app.current));
         let rows = self.match_rows();
         self.app.relocate_matches(rows);
     }
@@ -2655,21 +2650,6 @@ impl Viewer {
     }
 }
 
-fn changed_rects(before: &[Rect], after: &[Rect]) -> Vec<Rect> {
-    let mut rest = after.to_vec();
-    let mut out = Vec::new();
-    for r in before {
-        match rest.iter().position(|x| x == r) {
-            Some(k) => {
-                rest.remove(k);
-            }
-            None => out.push(*r),
-        }
-    }
-    out.extend(rest);
-    out
-}
-
 fn input_loop(fd: i32, tx: Sender<Event>, paused: Arc<AtomicBool>, first: Vec<u8>) {
     let mut buf = first;
     let mut chunk = [0u8; 1024];
@@ -2951,13 +2931,5 @@ mod tests {
         let spot = Spot { cell: (33, 3), sub: Some((0.25, 0.75)) };
         assert_eq!(g.point(spot, 0.5), (22.5, 105.0));
         assert_eq!(g.point(spot, 1.0), (22.5, 105.0));
-    }
-
-    #[test]
-    fn only_changed_selection_rects_count() {
-        let (a, b, c) = ([0.0, 0.0, 100.0, 19.0], [0.0, 19.0, 100.0, 19.0], [0.0, 38.0, 40.0, 19.0]);
-        assert_eq!(changed_rects(&[a, b, [0.0, 38.0, 20.0, 19.0]], &[a, b, c]), vec![[0.0, 38.0, 20.0, 19.0], c]);
-        assert_eq!(changed_rects(&[a, a], &[a]), vec![a]);
-        assert_eq!(changed_rects(&[], &[a]), vec![a]);
     }
 }
