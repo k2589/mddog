@@ -46,6 +46,23 @@ Comments stay in memory until you save. A saved review lives in a hidden HTML co
 
 When a passage disappears or a quote is ambiguous after reload, the panel marks it detached. You can still copy the feedback. If another program changes the saved review while you have pending edits, copy your work before reopening the file.
 
+### Tables, code and grouped text
+
+In visual mode, `j` and `k` skip a whole table or code block. Press `Enter` to comment on the whole block or `Tab` to explore it. Press `Esc` to go back one level.
+
+| Inside a table | Action |
+|---|---|
+| `Tab` from the whole table | Select the top-left header cell in a left-to-right table |
+| `h`, `j`, `k`, `l` or arrows | Move across cells, including empty cells |
+| `r` or `c` | Toggle the current row or column |
+| `v` then movement keys | Select a rectangle |
+| `Tab` on a cell | Select text within the cell |
+| `Enter` | Comment on the highlighted selection |
+
+A quick jump with `f` and two characters lands on the matching table cell. The status bar shows its address, row label and column heading. Data rows start at 1. For example, `Tab` then `j` then `l` selects B1. The copied review includes this context. Saving also stores the table headings in the source.
+
+In code blocks, `Tab` selects the first logical line. Use `j` / `k` to move by line, even with wrapping enabled. Press `v` to extend across lines. In quotes, callouts and details, move between visible paragraphs or titles. Press `Tab` again to select text within the current part.
+
 ## Links and buttons
 
 | Key | Does |

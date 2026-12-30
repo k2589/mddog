@@ -2277,6 +2277,34 @@ fn review_shows_the_range_length_as_arrows_extend_and_shrink_it() {
 }
 
 #[test]
+fn review_table_scopes_and_jump() {
+    let src = "| Service | Store | Status |\n|--|--|--|\n| API | SQL | Ready |\n| Worker | Redis | |\n";
+    let (_, clip) = review_copies(src, false, b"v\t\rHead\rv\tjjl\rCell\rv\tjlr\rRow\rv\tlc\rColumn\rv\tjlvjl\rRect\rvfdi\t2l\rText\rv\tjjll\rMissing\rMyq", true);
+    for expected in [
+        "Cell · A header",
+        "Cell · B2 · Worker · Store",
+        "Row · 1 · API",
+        "Column · B · Store",
+        "API: SQL",
+        "Worker: Redis",
+        "Range · B1–C2",
+        "Text · B2",
+        "Red\n\nText",
+        "Cell · C2 · Worker · Status",
+    ] {
+        assert!(clip.contains(expected), "{expected} missing from {clip:?}");
+    }
+    assert!(!clip.contains("detached"), "{clip:?}");
+}
+
+#[test]
+fn review_code_lines_and_quote_paragraphs() {
+    let src = "```\none\ntwo\nthree\n```\n\n> quote one\n>\n> quote two\n";
+    let (_, clip) = review_copies(src, false, b"v\tjvj\rLines\rvj\tj\rParagraph\rMyq", true);
+    assert!(clip.contains("Lines 3–4") && clip.contains("> two\n> three") && clip.contains("> quote two\n\nParagraph"), "{clip:?}");
+}
+
+#[test]
 fn review_selects_list_items_and_character_ranges() {
     let src = "1. First task\n2. Second task\n   - Nested child\n3. Third task\n";
     let (_, clip) = review_copies(src, false, b"vj\rItem\rvjj\rChild\rvj3l\rPart\rMyq", true);

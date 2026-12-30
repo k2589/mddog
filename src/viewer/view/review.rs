@@ -1,5 +1,8 @@
+mod groups;
 use super::*;
+use crate::render::page::ReviewGroup;
 use crate::viewer::labels::{Labels, Step};
+use groups::{Focus, Scope, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
@@ -10,6 +13,8 @@ struct Note {
     lines: [u32; 2],
     quote: String,
     comment: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<Target>,
     #[serde(skip)]
     detached: bool,
 }
@@ -37,7 +42,13 @@ fn read(src: &str) -> Result<Vec<Note>, &'static str> {
         return Ok(vec![]);
     }
     let notes: Vec<Note> = serde_json::from_str(json).map_err(|_| BAD)?;
-    if notes.iter().any(|n| n.lines[0] == 0 || n.lines[1] < n.lines[0] || n.quote.trim().is_empty() || n.comment.trim().is_empty()) {
+    if notes.iter().any(|n| {
+        n.lines[0] == 0
+            || n.lines[1] < n.lines[0]
+            || (n.target.is_none() && n.quote.trim().is_empty())
+            || (n.quote.is_empty() && n.target.as_ref().is_some_and(Target::is_text))
+            || n.comment.trim().is_empty()
+    }) {
         return Err(BAD);
     }
     Ok(notes)
@@ -96,7 +107,16 @@ impl Document {
     fn markdown(&self, name: &str) -> String {
         let mut s = format!("# Review of {name}\n");
         for (i, n) in self.notes.iter().enumerate() {
-            s.push_str(&format!("\n## {}. Lines {}–{}{}\n\n> {}\n\n{}\n", i + 1, n.lines[0], n.lines[1], if n.detached { " (detached)" } else { "" }, n.quote.replace('\n', "\n> "), n.comment));
+            let context = n.target.as_ref().map_or_else(String::new, |t| format!("\n\n{}", t.label()));
+            s.push_str(&format!(
+                "\n## {}. Lines {}–{}{}{context}\n\n> {}\n\n{}\n",
+                i + 1,
+                n.lines[0],
+                n.lines[1],
+                if n.detached { " (detached)" } else { "" },
+                n.quote.replace('\n', "\n> "),
+                n.comment
+            ));
         }
         s
     }
@@ -109,6 +129,8 @@ pub(super) struct Review {
     text: Vec<char>,
     blocks: Vec<(usize, usize)>,
     targets: Vec<crate::render::engine::Block>,
+    groups: Vec<ReviewGroup>,
+    focus: Option<Focus>,
     visual: bool,
     block: bool,
     cursor: usize,
@@ -260,19 +282,18 @@ impl Viewer {
             r.text.clear();
             r.blocks.clear();
             r.targets.clear();
+            r.groups.clear();
             return;
         }
-        (r.text, r.blocks, r.targets) = self.engine.review_text();
+        (r.text, r.blocks, r.targets, r.groups) = self.engine.review_text();
         r.visual = false;
         r.index = r.index.min(r.doc.notes.len().saturating_sub(1));
-        for i in 0..r.doc.notes.len() {
-            let found = r.locate(&r.doc.notes[i]).and_then(|(a, b)| r.lines(a, b));
-            let n = &mut r.doc.notes[i];
-            n.detached = found.is_none();
-            if let Some(lines) = found {
-                n.lines = lines;
-            }
+        r.focus = None;
+        let mut notes = std::mem::take(&mut r.doc.notes);
+        for n in &mut notes {
+            r.refresh_note(n);
         }
+        r.doc.notes = notes;
         self.markers();
     }
     pub(super) fn markers(&mut self) {
@@ -280,14 +301,16 @@ impl Viewer {
         let mut shown: Vec<(Rect, String, usize)> = vec![];
         for (i, n) in r.doc.notes.iter().enumerate() {
             if !n.detached
-                && let Some(b) = r.targets.iter().find(|b| b.start == n.lines[0])
+                && let Some(b) = r.targets.iter().find(|b| b.start <= n.lines[0] && n.lines[0] <= b.end)
             {
-                if let Some((_, label, _)) = shown.iter_mut().find(|(rect, _, _)| rect[1] == b.top) {
+                let part = n.target.as_ref().and_then(|_| r.groups.iter().flat_map(|g| &g.parts).find(|p| p.line == n.lines[0]));
+                let (top, height) = part.map_or((b.top, b.height), |p| (f64::from(p.rect[1]) / self.scale, f64::from(p.rect[3]) / self.scale));
+                if let Some((_, label, _)) = shown.iter_mut().find(|(rect, _, _)| rect[1] == top) {
                     if !label.ends_with('+') {
                         label.push('+');
                     }
                 } else {
-                    shown.push(([0., b.top, 1., b.height], (i + 1).to_string(), 0));
+                    shown.push(([0., top, 1., height], (i + 1).to_string(), 0));
                 }
             }
         }
@@ -299,7 +322,7 @@ impl Viewer {
         let (top, _) = self.view_css();
         let r = &mut self.review;
         if r.text.is_empty() {
-            (r.text, r.blocks, r.targets) = self.engine.review_text();
+            (r.text, r.blocks, r.targets, r.groups) = self.engine.review_text();
         }
         r.message.clear();
         match cmd {
@@ -322,7 +345,11 @@ impl Viewer {
                     order.reverse();
                 }
                 let line = position::capture(&r.targets, top).map_or(0, |a| a.line);
-                let current = r.doc.notes.get(r.index).filter(|n| !n.detached && self.engine.has_selection() && self.engine.selection_text() == n.quote);
+                let current = r
+                    .doc
+                    .notes
+                    .get(r.index)
+                    .filter(|n| !n.detached && ((self.engine.has_selection() && self.engine.selection_text() == n.quote) || (n.target.is_some() && self.engine.review_focus().is_some())));
                 let next = current.and_then(|_| order.iter().position(|&(_, i)| i == r.index)).and_then(|i| order.get(i + 1).or(order.first()));
                 if let Some(&(_, i)) = next.or_else(|| order.iter().find(|(l, _)| if forward { *l > line } else { *l < line })).or(order.first()) {
                     r.index = i;
@@ -338,6 +365,7 @@ impl Viewer {
                     return false;
                 };
                 r.visual = true;
+                r.focus = None;
                 r.cursor = a;
                 r.block = true;
                 r.anchor = None;
@@ -347,12 +375,37 @@ impl Viewer {
         }
         true
     }
+    fn show_focus(&mut self, f: Focus) -> Option<Rect> {
+        self.select(Select::Clear);
+        let g = &self.review.groups[f.group];
+        let parts = f.indices(g);
+        if matches!(g.kind, "Table" | "Code") {
+            let (dirty, focus) = self.engine.review_cells(g, &parts, f.at);
+            self.invalidate(&dirty);
+            Some(focus)
+        } else {
+            let a = g.parts[parts[0]].tx.0;
+            let b = g.parts[parts[parts.len() - 1]].tx.1;
+            let (start, end) = g.parts[f.at].tx;
+            self.select(Select::Text(a, b));
+            self.engine.text_rect(start, end)
+        }
+    }
     fn highlight(&mut self) {
-        let r = &self.review;
-        let (a, b) = r.range();
-        let i = r.cursor;
-        self.select(Select::Text(a, b));
-        if let Some(rect) = self.engine.text_rect(i, i + 1) {
+        let rect = if let Some(f) = self.review.focus
+            && f.scope != Scope::Text
+        {
+            self.show_focus(f)
+        } else {
+            let (a, b) = self.review.range();
+            let i = self.review.cursor;
+            if let Some(region) = self.engine.reveal_character(i) {
+                self.invalidate(&[region]);
+            }
+            self.select(Select::Text(a, b));
+            self.engine.text_rect(i, i + 1)
+        };
+        if let Some(rect) = rect {
             let row = self.row_of(rect[1]);
             if row < self.app.scroll || row + 2 >= self.app.scroll + self.viewport_rows() {
                 self.app.scroll = row.saturating_sub(self.viewport_rows() / 2).min(self.app.max_scroll());
@@ -361,9 +414,31 @@ impl Viewer {
     }
     fn focus_note(&mut self) {
         let r = &self.review;
-        if let Some(n) = r.doc.notes.get(r.index)
-            && let Some((a, b)) = r.locate(n)
-        {
+        let Some(n) = r.doc.notes.get(r.index).filter(|n| !n.detached) else {
+            self.select(Select::Clear);
+            return;
+        };
+        let range = if n.target.is_some() {
+            let Some(f) = r.resolve(n) else {
+                self.select(Select::Clear);
+                return;
+            };
+            if f.scope != Scope::Text {
+                if let Some(rect) = self.show_focus(f) {
+                    self.app.scroll = self.row_of(rect[1]).min(self.app.max_scroll());
+                }
+                return;
+            }
+            let (a, b) = r.groups[f.group].parts[f.at].tx;
+            let q: Vec<_> = n.quote.chars().collect();
+            r.text[a..b].windows(q.len()).position(|w| w == q).map(|i| (a + i, a + i + q.len()))
+        } else {
+            r.locate(n)
+        };
+        if let Some((a, b)) = range {
+            if let Some(region) = self.engine.reveal_character(a) {
+                self.invalidate(&[region]);
+            }
             if let Some(rect) = self.engine.text_rect(a, b) {
                 self.app.scroll = self.row_of(rect[1]).min(self.app.max_scroll());
             }
@@ -374,14 +449,19 @@ impl Viewer {
     }
     fn compose(&mut self) {
         let r = &mut self.review;
-        let Some((a, b)) = self.engine.selection_range() else { return };
-        let Some(lines) = r.lines(a, b) else { return };
-        let quote = self.engine.selection_text();
-        if quote.trim().is_empty() {
-            return;
-        }
+        let note = if let Some(n) = r.selected_note() {
+            n
+        } else {
+            let Some((a, b)) = self.engine.selection_range() else { return };
+            let Some(lines) = r.lines(a, b) else { return };
+            let quote = self.engine.selection_text();
+            if quote.trim().is_empty() {
+                return;
+            }
+            Note { lines, quote, comment: String::new(), detached: false, target: None }
+        };
         r.doc.original = self.src.clone();
-        r.draft = Some(Note { lines, quote, comment: String::new(), detached: false });
+        r.draft = Some(note);
         r.caret = 0;
         r.visual = false;
         self.composer(true);
@@ -391,10 +471,7 @@ impl Viewer {
         self.needs_clear = true;
         self.app.viewport = self.viewport_rows();
         self.app.scroll = self.app.scroll.min(self.app.max_scroll());
-        if on
-            && let Some((a, b)) = self.engine.selection_range()
-            && let Some(rect) = self.engine.text_rect(a, b)
-        {
+        if on && let Some(rect) = self.engine.review_focus().or_else(|| self.engine.selection_range().and_then(|(a, b)| self.engine.text_rect(a, b))) {
             let row = self.row_of(rect[1]);
             if row + 2 >= self.app.scroll + self.app.viewport {
                 self.app.scroll = row.saturating_sub(self.app.viewport / 2).min(self.app.max_scroll());
@@ -428,8 +505,7 @@ impl Viewer {
                 match labels.push(c) {
                     Step::Wait => return self.jump_labels(),
                     Step::Pick(i) => {
-                        r.cursor = r.hits[i].0;
-                        r.block = false;
+                        r.jump(r.hits[i].0);
                     }
                     Step::Miss => {}
                 }
@@ -451,12 +527,19 @@ impl Viewer {
             return true;
         }
         let k = match k {
+            Key::Up => Key::Char('k'),
+            Key::Down => Key::Char('j'),
             Key::Left => Key::Char('h'),
             Key::Right => Key::Char('l'),
             _ => k,
         };
+        if r.group_key(k) {
+            self.highlight();
+            return true;
+        }
         match k {
             Key::Esc | Key::Ctrl('c') => {
+                r.focus = None;
                 r.visual = false;
                 self.select(Select::Clear);
             }
@@ -498,8 +581,7 @@ impl Viewer {
                 true
             }
             [(i, _)] => {
-                r.cursor = *i;
-                r.block = false;
+                r.jump(*i);
                 self.highlight();
                 true
             }
@@ -529,11 +611,7 @@ impl Viewer {
             }
             Key::Enter if !text.trim().is_empty() => {
                 let mut n = r.draft.take().expect("composer open");
-                if let Some(lines) = r.locate(&n).and_then(|(a, b)| r.lines(a, b)) {
-                    n.lines = lines;
-                } else {
-                    n.detached = true;
-                }
+                r.refresh_note(&mut n);
                 if r.panel {
                     r.doc.notes[r.index] = n;
                 } else {
@@ -572,6 +650,7 @@ impl Viewer {
             }
             _ => return false,
         }
+        self.review.focus = None;
         self.composer(false);
         self.markers();
         if !self.review.panel {
@@ -674,7 +753,16 @@ impl Viewer {
                 let s = if row == 1 {
                     format!(" Review · {}", r.doc.notes.len())
                 } else if let Some(n) = r.doc.notes.get(i) {
-                    if row % 2 == 0 { format!(" {}. {} {}", i + 1, if n.detached { "Detached".into() } else { format!("L{}", n.lines[0]) }, n.quote.trim()) } else { format!("    {}", n.comment) }
+                    if row % 2 == 0 {
+                        format!(
+                            " {}. {} {}",
+                            i + 1,
+                            if n.detached { "Detached".into() } else { format!("L{}", n.lines[0]) },
+                            n.target.as_ref().map_or_else(|| n.quote.trim().to_owned(), Target::label)
+                        )
+                    } else {
+                        format!("    {}", n.comment)
+                    }
                 } else {
                     String::new()
                 };
@@ -685,7 +773,8 @@ impl Viewer {
             "Unexported comments. q discard and quit · any other key cancel".into()
         } else if let Some(n) = &r.draft {
             let start = rows - self.composer_rows();
-            line(start, cols, &format!(" L{}–{} > {}", n.lines[0], n.lines[1], n.quote.trim()), false);
+            let label = n.target.as_ref().map_or_else(String::new, Target::label);
+            line(start, cols, &format!(" L{}–{} {label} > {}", n.lines[0], n.lines[1], n.quote.trim()), false);
             let (before, after) = n.comment.split_at(r.caret);
             let display = format!("{before}▌{after}");
             let mut lines = vec![String::new()];
@@ -719,6 +808,8 @@ impl Viewer {
             format!(" Jump: {q}")
         } else if r.labels.is_some() {
             " Choose label · Esc cancel".into()
+        } else if let Some(status) = r.group_status() {
+            status
         } else {
             let (a, b) = r.range();
             let mode = if r.block {
@@ -738,7 +829,7 @@ impl Viewer {
 mod tests {
     use super::*;
     fn note() -> Note {
-        Note { lines: [1, 1], quote: "retry failed requests".into(), comment: "test --> <!-- 🚀".into(), detached: false }
+        Note { target: None, lines: [1, 1], quote: "retry failed requests".into(), comment: "test --> <!-- 🚀".into(), detached: false }
     }
     #[test]
     fn saved_review_does_not_change_pixels() {

@@ -182,8 +182,26 @@ pub struct SourceRow {
     pub baseline: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewPart {
+    pub tx: (usize, usize),
+    pub line: u32,
+    pub rect: [f32; 4],
+}
+
+#[derive(Clone, Debug)]
+pub struct ReviewGroup {
+    pub kind: &'static str,
+    pub cols: usize,
+    pub header: bool,
+    pub rtl: bool,
+    pub clip: u16,
+    pub parts: Vec<ReviewPart>,
+}
+
 #[derive(Default)]
 pub struct Page {
+    pub groups: Vec<ReviewGroup>,
     pub blocks: Vec<SrcBlock>,
     /// Source line, text offset and top of each list item, including nested items.
     pub list_starts: Vec<(u32, usize, f32)>,

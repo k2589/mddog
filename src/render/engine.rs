@@ -9,7 +9,7 @@ use crate::render::bidi;
 use crate::render::doc::{self, Doc};
 use crate::render::images::Images;
 use crate::render::layout::{self, Opts, place_bar};
-use crate::render::page::{BtnKind, HScroll, Kind, NO_TEXT, Page};
+use crate::render::page::{BtnKind, HScroll, Kind, NO_TEXT, Page, ReviewGroup};
 use crate::render::raster::{self, Ctx, Expanded, Label, Overlay};
 use crate::render::svg::render_view;
 use crate::render::text::Fonts;
@@ -92,7 +92,7 @@ pub struct Snapshot<B> {
     pub rgba: B,
 }
 
-pub(crate) type ReviewText = (Vec<char>, Vec<(usize, usize)>, Vec<Block>);
+pub(crate) type ReviewText = (Vec<char>, Vec<(usize, usize)>, Vec<Block>, Vec<ReviewGroup>);
 
 pub struct Engine {
     frame: Cell<Frame>,
@@ -240,6 +240,7 @@ impl Engine {
         let kept = scrolled.len() == st.page.hscroll.len();
         st.ov.hoff = st.page.hscroll.iter().enumerate().map(|(i, h)| if kept { (h.start + scrolled[i]).clamp(0.0, h.max) } else { h.start }).collect();
         st.sel = None;
+        st.ov.cells.clear();
         // Button and scroll-bar indices point into the old page.
         st.ov.hover_btn = None;
         st.ov.copied_btn = None;
@@ -516,11 +517,17 @@ impl Engine {
     fn reveal(&self, st: &mut State, i: usize) -> Option<Rect> {
         let (a, b) = st.matches.get(i).copied()?;
         let r = match_rects(st, a, b).into_iter().next()?;
-        let k = usize::from(r.4).checked_sub(1)?;
+        self.reveal_x(st, r.4, r.0, r.2)
+    }
+
+    fn reveal_x(&self, st: &mut State, clip: u16, x: f32, width: f32) -> Option<Rect> {
+        let k = usize::from(clip).checked_sub(1)?;
         let (hs, off) = (&st.page.hscroll[k], st.ov.hoff[k]);
         let pad = 16.0 * self.scale() as f32;
-        let (x0, x1) = (r.0 - hs.x, r.0 + r.2 - hs.x);
-        let want = if x0 < off {
+        let (x0, x1) = (x - hs.x, x + width - hs.x);
+        let want = if width >= hs.w {
+            x0
+        } else if x0 < off {
             x0 - pad
         } else if x1 > off + hs.w {
             x1 - hs.w + pad
@@ -662,7 +669,9 @@ impl Engine {
             (old, new) => old.into_iter().chain(new).collect(),
         };
         let w = st.page.w;
-        changed.into_iter().filter(|(a, b)| a < b).filter_map(|(a, b)| extent(st, a, b)).map(|(top, bottom)| self.css((0.0, top, w, bottom - top))).collect()
+        let mut out: Vec<_> = changed.into_iter().filter(|(a, b)| a < b).filter_map(|(a, b)| extent(st, a, b)).map(|(top, bottom)| self.css((0.0, top, w, bottom - top))).collect();
+        out.extend(st.ov.cells.drain(..).map(|([x, y, w, h], _)| self.css((x, y, w, h))));
+        out
     }
 
     /// Split the review targets without changing the blocks used to restore scroll positions.
@@ -692,7 +701,43 @@ impl Engine {
             }
             push(start, at, top, b.end, b.tx.1, b.top + b.h);
         }
-        (p.text.clone(), ranges, blocks)
+        (p.text.clone(), ranges, blocks, p.groups.clone())
+    }
+
+    pub(crate) fn review_cells(&self, g: &ReviewGroup, indices: &[usize], focus: usize) -> (Vec<Rect>, Rect) {
+        let mut st = self.st.borrow_mut();
+        let [x, y, w, h] = g.parts[focus].rect;
+        let mut dirty = vec![];
+        if g.kind == "Table"
+            && let Some(rect) = self.reveal_x(&mut st, g.clip, x, w)
+        {
+            dirty.push(rect);
+        }
+        let shift = if g.kind == "Table" { dx(&st, g.clip) } else { 0. };
+        for &i in indices {
+            let [x, y, w, h] = g.parts[i].rect;
+            let (mut left, mut right) = (x + shift, x + shift + w);
+            if g.clip > 0 {
+                let hs = &st.page.hscroll[usize::from(g.clip) - 1];
+                left = left.max(hs.x);
+                right = right.min(hs.x + hs.w);
+            }
+            if right > left {
+                st.ov.cells.push(([left, y, right - left, h], i == focus));
+                dirty.push(self.css((left, y, right - left, h)));
+            }
+        }
+        (dirty, self.css((x + shift, y, w, h)))
+    }
+
+    pub(crate) fn review_focus(&self) -> Option<Rect> {
+        self.st.borrow().ov.cells.iter().find(|(_, active)| *active).map(|&([x, y, w, h], _)| self.css((x, y, w, h)))
+    }
+
+    pub(crate) fn reveal_character(&self, at: usize) -> Option<Rect> {
+        let mut st = self.st.borrow_mut();
+        let r = match_rects(&mut st, at, at + 1).into_iter().next()?;
+        self.reveal_x(&mut st, r.4, r.0, r.2)
     }
 
     pub fn selection_range(&self) -> Option<(usize, usize)> {

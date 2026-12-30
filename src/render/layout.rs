@@ -81,6 +81,7 @@ pub struct Layouter<'a> {
     pub o: &'a Opts,
     pub images: &'a mut Images,
     pub page: Page,
+    container: Option<ReviewGroup>,
     s: f32,
     clip: u16,
     pend_space: bool,
@@ -187,6 +188,7 @@ pub fn layout(fonts: &mut Fonts, th: &Theme, o: &Opts, doc: &Doc, images: &mut I
         o,
         images,
         page: Page::default(),
+        container: None,
         s: o.scale,
         clip: 0,
         pend_space: false,
@@ -359,8 +361,36 @@ impl<'a> Layouter<'a> {
             Block::Text(..) | Block::Details { .. } | Block::Table { .. } => self.around().filter(|&rtl| rtl || self.rtl.is_none()),
             _ => None,
         };
+        let kind = match b {
+            Block::Quote(_) => "Quote",
+            Block::Details { .. } => "Details",
+            Block::Alert { .. } => "Callout",
+            _ => "",
+        };
+        let outer = !kind.is_empty() && self.container.is_none();
+        if outer {
+            self.container = Some(ReviewGroup { kind, cols: 1, header: false, rtl: false, clip: 0, parts: vec![] });
+        }
+        let (at, top) = (self.page.text.len(), *y);
         self.block_inner(b, x, w, y, tight);
+        if let Block::Para(_, line) | Block::Heading(_, _, _, line) | Block::Text(_, line) = b {
+            self.review_part(at, *line, [x, top, w, *y - top]);
+        }
+        if outer
+            && let Some(group) = self.container.take()
+            && !group.parts.is_empty()
+        {
+            self.page.groups.push(group);
+        }
         self.after_head = ends_in_head(b);
+    }
+
+    fn review_part(&mut self, at: usize, line: u32, rect: [f32; 4]) {
+        if let Some(group) = &mut self.container
+            && at < self.page.text.len()
+        {
+            group.parts.push(ReviewPart { tx: (at, self.page.text.len()), line, rect });
+        }
     }
 
     fn block_inner(&mut self, b: &Block, x: f32, w: f32, y: &mut f32, tight: bool) {
@@ -478,11 +508,13 @@ impl<'a> Layouter<'a> {
                 }
                 self.mark(*line);
                 let tx = if rtl { x } else { x + ind };
+                let at = self.page.text.len();
                 self.inlines(summary, tx, w - ind, y, &tc);
                 if summary.is_empty() {
                     let tc2 = tc.clone();
                     self.inlines(&[Inline::Text("Details".into(), Marks::default())], tx, w - ind, y, &tc2);
                 }
+                self.review_part(at, *line, [x, y0, w, *y - y0]);
                 self.page.toggles.push((x, y0, w, *y - y0, *id));
                 if is_open && !body.is_empty() {
                     *y += 8.0 * s;
@@ -587,7 +619,9 @@ impl<'a> Layouter<'a> {
         let fw = if fold.is_some() { 2.0 * r + 4.0 * s } else { 0.0 };
         let first = self.page.items.len();
         self.mark(*line);
+        let at = self.page.text.len();
         self.inlines(title, tx, tw - fw, y, &tc);
+        self.review_part(at, *line, [tx, ty0, tw - fw, *y - ty0]);
         if let Some((_, id)) = fold {
             // Obsidian's chevron sits 4 px after the title's box, on its first line: after the drawn title, code
             // and math included, or at the line's end once the title wraps. It points down open, right folded.
@@ -799,7 +833,9 @@ impl<'a> Layouter<'a> {
         for (ri, &(li, _, _)) in rows.iter().enumerate().rev() {
             tops[li] = ty0 + ri as f32 * lh;
         }
-        self.page.code_lines.push(tops);
+
+        let mut parts = vec![];
+        let mut from = self.page.text.len();
         for (ri, (li, bs, be)) in rows.iter().enumerate() {
             let line = lines[*li];
             let top = ty0 + ri as f32 * lh;
@@ -857,10 +893,19 @@ impl<'a> Layouter<'a> {
                 }
                 col += n;
             }
+            if ri + 1 == rows.len() || rows[ri + 1].0 != *li {
+                let start = tops[*li];
+                parts.push(ReviewPart { tx: (from, self.page.text.len()), line: src + *li as u32, rect: [x, start, w, top + lh - start] });
+                from = self.page.text.len() + 1;
+            }
             // A wrapped line's rows join with no break.
             if ri + 1 < rows.len() && rows[ri + 1].0 != *li {
                 self.page.text.push('\n');
             }
+        }
+        self.page.code_lines.push(tops);
+        if !parts.is_empty() {
+            self.page.groups.push(ReviewGroup { kind: "Code", cols: 1, header: false, rtl: false, clip: self.clip, parts });
         }
         self.clip = old_clip;
         let bw = 28.0 * s;
@@ -1024,6 +1069,7 @@ impl<'a> Layouter<'a> {
         let snap = |v: f32| v.round();
         let mut top = 0f32;
         let nrows = rows.len() + 1;
+        let mut parts = vec![];
         // Front matter's table has no head row.
         for (k, ri) in (usize::from(head.is_empty())..nrows).enumerate() {
             self.mark(lines.get(k).copied().unwrap_or(0));
@@ -1041,7 +1087,9 @@ impl<'a> Layouter<'a> {
                 t2.align = aligns.get(c).copied().flatten().or(Some(if hdr && self.th.look == Look::Github { Align::Center } else { start }));
                 self.pend_space = false;
                 let (items, links, anchors, numbers) = (self.page.items.len(), self.page.links.len(), self.fresh_anchors.len(), self.page.numbers.len());
+                let at = self.page.text.len();
                 self.inlines(cell, x + left(c) + padx, cw - bw - 2.0 * padx, &mut ty, &t2);
+                parts.push(ReviewPart { tx: (at, self.page.text.len()), line: lines.get(k).copied().unwrap_or(0), rect: [x + left(c), y0 + top, cw, 0.] });
                 self.page.text.push(if c + 1 < ncol { '\t' } else { '\n' });
                 laid.push((items, links, anchors, numbers, ty - ty0));
             }
@@ -1064,10 +1112,16 @@ impl<'a> Layouter<'a> {
                 }
             }
             let rh = content + 2.0 * pady + bw;
+            for cell in parts.iter_mut().rev().take(ncol) {
+                cell.rect[3] = rh;
+            }
             if let Some(i) = bgi {
                 self.page.items[i].h = snap(row_top + rh) - snap(row_top);
             }
             top += rh;
+        }
+        if !parts.is_empty() {
+            self.page.groups.push(ReviewGroup { kind: "Table", cols: ncol, header: !head.is_empty(), rtl, clip: self.clip, parts });
         }
         let cy = snap(y0 + top);
         self.rect(x, cy, tw, line, bc, 0.0);
