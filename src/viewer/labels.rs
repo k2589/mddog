@@ -1,12 +1,16 @@
 pub const ALPHABET: &str = "sadfjklewcmpgh";
 
 pub fn make(n: usize) -> Vec<String> {
+    with_alphabet(n, ALPHABET)
+}
+
+fn with_alphabet(n: usize, alphabet: &str) -> Vec<String> {
     let mut all = vec![String::new()];
     let mut used = 0;
     while all.len() - used < n || all.len() == 1 {
         let stem = all[used].clone();
         used += 1;
-        all.extend(ALPHABET.chars().map(|c| format!("{stem}{c}")));
+        all.extend(alphabet.chars().map(|c| format!("{stem}{c}")));
     }
     all.drain(used..used + n).collect()
 }
@@ -27,6 +31,18 @@ pub struct Labels {
 impl Labels {
     pub fn new(n: usize) -> Labels {
         Labels { all: make(n), typed: String::new() }
+    }
+
+    pub fn avoiding(n: usize, next: &[char]) -> Self {
+        let mut alphabet: String = ALPHABET.chars().filter(|c| !next.contains(c)).collect();
+        if alphabet.len() < 2 {
+            alphabet.extend("binoqrtuvxyz0123456789".chars().filter(|c| !next.contains(c)));
+        }
+        // A one-letter alphabet cannot produce multiple prefix-free labels.
+        if alphabet.len() < 2 {
+            return Self::default();
+        }
+        Self { all: with_alphabet(n, &alphabet), typed: String::new() }
     }
 
     pub fn push(&mut self, c: char) -> Step {
@@ -50,6 +66,14 @@ impl Labels {
 mod tests {
     use super::*;
 
+    #[test]
+    fn jump_labels_leave_continuations_free() {
+        let blocked: Vec<_> = ALPHABET.chars().collect();
+        let labels = Labels::avoiding(40, &blocked);
+        assert_eq!(labels.all.len(), 40);
+        assert!(labels.all.iter().all(|l| !l.contains(&blocked[..])));
+        assert!(Labels::avoiding(2, &"abcdefghijklmnopqrstuvwxyz0123456789".chars().collect::<Vec<_>>()).all.is_empty());
+    }
     #[test]
     fn few_targets_get_one_letter_each() {
         assert_eq!(make(3), ["s", "a", "d"]);

@@ -241,6 +241,7 @@ impl Engine {
         st.ov.hoff = st.page.hscroll.iter().enumerate().map(|(i, h)| if kept { (h.start + scrolled[i]).clamp(0.0, h.max) } else { h.start }).collect();
         st.sel = None;
         st.ov.cells.clear();
+        st.ov.jumps.clear();
         // Button and scroll-bar indices point into the old page.
         st.ov.hover_btn = None;
         st.ov.copied_btn = None;
@@ -338,6 +339,38 @@ impl Engine {
         let mut st = self.st.borrow_mut();
         let st = &mut *st;
         st.sel.map(|(a, b)| self.rects_of(st, a, b)).unwrap_or_default()
+    }
+
+    pub(crate) fn jump_rect(&self, a: usize, b: usize, top: f64, height: f64) -> Option<Rect> {
+        let mut st = self.st.borrow_mut();
+        let mut first = None;
+        for (x, y, w, h, clip) in match_rects(&mut st, a, b) {
+            let left = x + dx(&st, clip);
+            let rect = self.css((left, y, w, h));
+            if rect[1] < top || rect[1] >= top + height || rect[0] >= self.frame().width || rect[0] + rect[2] <= 0. {
+                return None;
+            }
+            if clip > 0 {
+                let hs = &st.page.hscroll[usize::from(clip) - 1];
+                if left >= hs.x + hs.w || left + w <= hs.x {
+                    return None;
+                }
+            }
+            first.get_or_insert(rect);
+        }
+        first
+    }
+
+    /// Preview jump matches without moving the selection or scrolling the page.
+    pub(crate) fn preview_jump(&self, hits: &[(usize, Rect)], len: usize) -> Vec<Rect> {
+        let mut st = self.st.borrow_mut();
+        for &(at, _) in hits {
+            for (x, y, w, h, clip) in match_rects(&mut st, at, at + len) {
+                let left = x + dx(&st, clip);
+                st.ov.jumps.push((left, y, w, h));
+            }
+        }
+        st.ov.jumps.iter().map(|&r| self.css(r)).collect()
     }
 
     /// Shows diagram `i` over the view from CSS `top`, `height` tall, drawn again to fill it as GitHub's
@@ -670,6 +703,7 @@ impl Engine {
         };
         let w = st.page.w;
         let mut out: Vec<_> = changed.into_iter().filter(|(a, b)| a < b).filter_map(|(a, b)| extent(st, a, b)).map(|(top, bottom)| self.css((0.0, top, w, bottom - top))).collect();
+        out.extend(st.ov.jumps.drain(..).map(|r| self.css(r)));
         out.extend(st.ov.cells.drain(..).map(|([x, y, w, h], _)| self.css((x, y, w, h))));
         out
     }

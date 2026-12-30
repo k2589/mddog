@@ -1,8 +1,10 @@
 mod groups;
+mod jump;
 use super::*;
 use crate::render::page::ReviewGroup;
 use crate::viewer::labels::{Labels, Step};
 use groups::{Focus, Scope, Target};
+use jump::Jump;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
@@ -136,9 +138,7 @@ pub(super) struct Review {
     cursor: usize,
     anchor: Option<usize>,
     count: usize,
-    find: Option<String>,
-    labels: Option<Labels>,
-    hits: Vec<(usize, Rect)>,
+    find: Option<Jump>,
     panel: bool,
     index: usize,
     delete: bool,
@@ -274,7 +274,6 @@ impl Viewer {
     }
     pub(super) fn review_measure(&mut self) {
         let r = &mut self.review;
-        r.labels = None;
         r.find = None;
         r.delete = false;
         r.message.clear();
@@ -500,31 +499,8 @@ impl Viewer {
         if r.panel {
             return self.panel_key(k);
         }
-        if let Some(labels) = &mut r.labels {
-            if let Key::Char(c) = k {
-                match labels.push(c) {
-                    Step::Wait => return self.jump_labels(),
-                    Step::Pick(i) => {
-                        r.jump(r.hits[i].0);
-                    }
-                    Step::Miss => {}
-                }
-            }
-            r.labels = None;
-            self.markers();
-            self.highlight();
-            return true;
-        }
-        if let Some(q) = &mut r.find {
-            if let Key::Char(c) = k {
-                q.push(c);
-                if q.chars().count() == 2 {
-                    return self.quick_jump();
-                }
-            } else {
-                r.find = None;
-            }
-            return true;
+        if r.find.is_some() {
+            return self.jump_key(k);
         }
         let k = match k {
             Key::Up => Key::Char('k'),
@@ -544,7 +520,7 @@ impl Viewer {
                 self.select(Select::Clear);
             }
             Key::Enter | Key::Char('m') => self.compose(),
-            Key::Char('f') => r.find = Some(String::new()),
+            Key::Char('f') => r.find = Some(Jump::default()),
             Key::Char(c) if c.is_ascii_digit() => r.count = (r.count * 10 + c as usize - '0' as usize).min(9999),
             Key::Char(c) => {
                 for _ in 0..std::mem::take(&mut r.count).max(1) {
@@ -554,50 +530,6 @@ impl Viewer {
             }
             _ => {}
         }
-        true
-    }
-    fn quick_jump(&mut self) -> bool {
-        let (top, h) = self.view_css();
-        let r = &mut self.review;
-        let q: Vec<_> = r.find.take().expect("two jump characters").chars().collect();
-        r.hits.clear();
-        for (&(a, b), block) in r.blocks.iter().zip(&r.targets) {
-            if block.top >= top + h || block.top + block.height <= top {
-                continue;
-            }
-            for (i, w) in r.text[a..b].windows(2).enumerate() {
-                if w.iter().zip(&q).all(|(a, b)| a.eq_ignore_ascii_case(b))
-                    && let Some(rect) = self.engine.text_rect(a + i, a + i + 2)
-                    && rect[1] >= top
-                    && rect[1] < top + h
-                {
-                    r.hits.push((a + i, rect));
-                }
-            }
-        }
-        match r.hits.as_slice() {
-            [] => {
-                r.message = "No match".into();
-                true
-            }
-            [(i, _)] => {
-                r.jump(*i);
-                self.highlight();
-                true
-            }
-            _ => {
-                r.labels = Some(Labels::new(r.hits.len()));
-                self.jump_labels()
-            }
-        }
-    }
-    fn jump_labels(&mut self) -> bool {
-        let (top, h) = self.view_css();
-        let r = &self.review;
-        let labels = r.labels.as_ref().expect("jump labels active");
-        let items: Vec<_> = r.hits.iter().zip(&labels.all).filter(|(_, s)| s.starts_with(&labels.typed)).map(|((_, rect), s)| (*rect, s.clone(), labels.typed.len())).collect();
-        let rects = self.engine.set_labels(&items, top, h);
-        self.invalidate(&rects);
         true
     }
     fn edit_note(&mut self, k: Key) -> bool {
@@ -805,9 +737,7 @@ impl Viewer {
         } else if r.panel {
             " j/k move · Enter jump · y copy · s save · e edit · d delete · Esc close".into()
         } else if let Some(q) = &r.find {
-            format!(" Jump: {q}")
-        } else if r.labels.is_some() {
-            " Choose label · Esc cancel".into()
+            q.status()
         } else if let Some(status) = r.group_status() {
             status
         } else {

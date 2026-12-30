@@ -12,6 +12,7 @@ pub struct Overlay {
     /// Highlight rects (page coordinates): (x, y, w, h, current)
     pub marks: Vec<(f32, f32, f32, f32, bool)>,
     pub cells: Vec<([f32; 4], bool)>,
+    pub jumps: Vec<(f32, f32, f32, f32)>,
     pub sel: Vec<(f32, f32, f32, f32)>,
     pub hoff: Vec<f32>,
     /// Hovered button index and the one that shows "Copied!".
@@ -245,7 +246,7 @@ pub fn render_into(fonts: &mut Fonts, cx: &Ctx, top: f32, h: usize, w: usize, it
             ctx.fill_rect(x + w - edge, y, edge, hh);
         }
     }
-    for &(x, y, w, hh) in &cx.ov.sel {
+    for &(x, y, w, hh) in cx.ov.sel.iter().chain(&cx.ov.jumps) {
         if y > top + h as f32 || y + hh < top {
             continue;
         }

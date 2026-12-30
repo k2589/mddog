@@ -27,7 +27,14 @@ To move a command to other keys, see [Key bindings](/docs/config#key-bindings) i
 
 Press `v` to highlight the first visible block or list item. Use `j` and `k` to move one item at a time, including nested items. For example, with the first item selected, `j` then `Enter` comments on the second item.
 
-To select a shorter passage, use `f` and type two characters to jump to its start. If several matches are visible, type the label on the one you want. Extend the highlight immediately with `h` / `l` or the left and right arrows. The status bar shows the selection length. For example, `3l` selects the starting character and three more. Use `w`, `b`, or `e` to extend by words. Press `V` to select the whole current item or block again.
+Press `f` in visual mode to search the visible page. After two characters, matches light up. Keep typing to narrow them down, even when only one remains. For example, type `ma`, then `r`, then `kdown` to highlight “Markdown”. Spaces work too. There is no timeout.
+
+- Type a displayed label to pick a match. Labels avoid letters that could extend the query.
+- `Backspace` edits the search. `Esc` restores the selection you started with.
+- `Tab` accepts the first match. With one match, `Enter` opens a comment directly.
+- With one match, a motion key that cannot extend the query immediately moves from its start. If the letter could extend the query, use `Tab` first.
+
+Extend the highlight with `h` / `l` or the left and right arrows. The status bar shows the selection length. For example, `3l` selects the starting character and three more. Use `w`, `b`, or `e` to extend by words. Press `V` to select the whole current item or block again.
 
 Press `Enter` to write a comment. You can also drag over text with the mouse and press `m`. In the composer, use `Ctrl-o` for a new line, `Enter` to add the comment, and `Esc` to cancel.
 
@@ -59,7 +66,7 @@ In visual mode, `j` and `k` skip a whole table or code block. Press `Enter` to c
 | `Tab` on a cell | Select text within the cell |
 | `Enter` | Comment on the highlighted selection |
 
-A quick jump with `f` and two characters lands on the matching table cell. The status bar shows its address, row label and column heading. Data rows start at 1. For example, `Tab` then `j` then `l` selects B1. The copied review includes this context. Saving also stores the table headings in the source.
+A quick jump with `f` targets the matching table cell. With a unique match, `Enter` comments on the cell and `Tab` enters text selection inside it. The status bar shows its address, row label and column heading. Data rows start at 1. For example, `Tab` then `j` then `l` selects B1. The copied review includes this context. Saving also stores the table headings in the source.
 
 In code blocks, `Tab` selects the first logical line. Use `j` / `k` to move by line, even with wrapping enabled. Press `v` to extend across lines. In quotes, callouts and details, move between visible paragraphs or titles. Press `Tab` again to select text within the current part.
 

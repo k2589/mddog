@@ -2277,6 +2277,31 @@ fn review_shows_the_range_length_as_arrows_extend_and_shrink_it() {
 }
 
 #[test]
+fn review_jump_keeps_typing_after_two_letters() {
+    let src = "Market Markdown Machine Manage\n\nCafé noir\n";
+    let (_, clip) = review_copies(src, false, "vfmarkdown\rWhole\rvfmarx\u{7f}ket\rCorrected\rvfcafé noir\rSpace\rMyq".as_bytes(), true);
+    for expected in ["> Markdown\n\nWhole", "> Market\n\nCorrected", "> Café noir\n\nSpace"] {
+        assert!(clip.contains(expected), "{clip:?}");
+    }
+}
+
+#[test]
+fn review_jump_labels_and_cancellation() {
+    let src = "Mask Markdown\n\nRestore me\n";
+    let (_, clip) = review_copies(src, false, b"vfmask\rLiteral\rvfmaa\rLabel\rvj3lfmarkdown\x1b[27u\rCancel\rvfmark\t\rTab\rMyq", true);
+    for expected in ["> Mask\n\nLiteral", "> Ma\n\nLabel", "> Rest\n\nCancel", "> Mark\n\nTab"] {
+        assert!(clip.contains(expected), "{clip:?}");
+    }
+}
+
+#[test]
+fn review_jump_in_a_cell_prioritizes_matching_text_over_row_motion() {
+    let src = "| Tool | Goal |\n|--|--|\n| Markdown | Notes |\n";
+    let (_, clip) = review_copies(src, false, b"vfmar\rCell\rvfmarkdownr\rRow\rMyq", true);
+    assert!(clip.contains("Cell · A1") && clip.contains("> Markdown\n\nCell") && clip.contains("Row · 1") && clip.contains("> Markdown | Notes"), "{clip:?}");
+}
+
+#[test]
 fn review_table_scopes_and_jump() {
     let src = "| Service | Store | Status |\n|--|--|--|\n| API | SQL | Ready |\n| Worker | Redis | |\n";
     let (_, clip) = review_copies(src, false, b"v\t\rHead\rv\tjjl\rCell\rv\tjlr\rRow\rv\tlc\rColumn\rv\tjlvjl\rRect\rvfdi\t2l\rText\rv\tjjll\rMissing\rMyq", true);
