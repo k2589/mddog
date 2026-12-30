@@ -34,7 +34,11 @@ Press `f` in visual mode to search the visible page. After two characters, match
 - `Tab` accepts the first match. With one match, `Enter` opens a comment directly.
 - With one match, a motion key that cannot extend the query immediately moves from its start. If the letter could extend the query, use `Tab` first.
 
-Extend the highlight with `h` / `l` or the left and right arrows. The status bar shows the selection length. For example, `3l` selects the starting character and three more. Use `w`, `b`, or `e` to extend by words. Press `V` to select the whole current item or block again.
+Extend the highlight with `h` / `l` or the left and right arrows. The status bar shows the selection length. For example, `3l` selects the starting character and three more. Use `w`, `b`, or `e` to extend by words.
+
+Use `0` for the start of the line, `^` for its first nonblank character, and `$` for its last character. These follow logical lines across soft wraps and stay inside the current cell when selecting text in a table. Press `o` to switch which end of the selection you move. For example, after jumping to a word, press `$` then `o` then `0` to select the entire line.
+
+Press `V` to select the whole current item or block again. While selecting, press `?` to open **Comment mode** in Keys. Press `Esc` to return to your selection.
 
 Press `Enter` to write a comment. You can also drag over text with the mouse and press `m`. In the composer, use `Ctrl-o` for a new line, `Enter` to add the comment, and `Esc` to cancel.
 

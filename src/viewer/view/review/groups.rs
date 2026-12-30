@@ -276,7 +276,7 @@ impl Review {
             let label = self.target(f).label();
             if f.scope == Scope::Text {
                 let (a, b) = self.range();
-                return Some(format!(" {label} · {} chars · h/l extend · Esc back", b - a));
+                return Some(format!(" {label} · {} chars · h/l extend · $ end · Esc back", b - a));
             }
             let keys = if g.kind == "Table" { "hjkl · r row · c column" } else { "j/k move" };
             return Some(format!(" {} · {keys} · v range · Tab text · ↵ comment", term::fit(&label, 36).0));
@@ -326,13 +326,13 @@ impl Review {
             return true;
         }
         let Key::Char(c) = k else { return false };
-        if c == 'm' || (c == 'f' && f.scope != Scope::Text) || c.is_ascii_digit() {
+        if c == 'm' || (c == 'f' && f.scope != Scope::Text) {
             return false;
         }
         let n = std::mem::take(&mut self.count).max(1);
         if f.scope == Scope::Text {
             let (a, b) = g.parts[f.at].tx;
-            if matches!(c, 'h' | 'l' | 'w' | 'b' | 'e' | 'v') {
+            if EXTEND.contains(c) || matches!(c, 'v' | 'o') {
                 for _ in 0..n {
                     self.motion(c);
                     self.cursor = self.cursor.clamp(a, b - 1);

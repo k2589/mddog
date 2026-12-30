@@ -334,6 +334,7 @@ const fn row(fixed: &'static [&'static str], what: &'static str) -> Row {
     Row { cmd: None, fixed, what }
 }
 
+pub const COMMENT_MODE: &str = "Comment mode";
 pub const SECTIONS: &[Section] = &[
     Section {
         name: "Scroll",
@@ -390,14 +391,34 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
-        name: "Other",
+        name: COMMENT_MODE,
         rows: &[
-            cmd(Cmd::FilePicker, &[], "Fuzzy file picker for Markdowns in the current repo or directory"),
             cmd(Cmd::Visual, &[], "Select text for review"),
+            row(&["j k"], "Move between items or blocks"),
+            row(&["f"], "Type to find text, then pick a label if needed"),
+            row(&["h l"], "Extend by character, e.g. 3l"),
+            row(&["w b e"], "Next word, previous word, word end"),
+            row(&["0 ^ $"], "Line start, first nonblank, line end"),
+            row(&["o"], "Switch the active end of the selection"),
+            row(&["v V"], "Select a word or restore the whole block"),
+            row(&["Tab"], "Explore a block, then select text inside a part"),
+            row(&["h j k l"], "Move between table cells"),
+            row(&["r c v"], "Select a table row, column or range"),
+            row(&["Enter"], "Start a comment or finish writing it"),
+            row(&["Ctrl-o"], "New line in a comment"),
+            row(&["Esc"], "Go back one level or cancel"),
             cmd(Cmd::Comment, &[], "Comment on selection"),
             cmd(Cmd::Review, &[], "Review comments"),
             cmd(Cmd::NextComment, &[], "Next comment"),
             cmd(Cmd::PrevComment, &[], "Previous comment"),
+            row(&["e dd"], "Edit or delete a comment in the panel"),
+            row(&["y s"], "Copy the review or save it to the file"),
+        ],
+    },
+    Section {
+        name: "Other",
+        rows: &[
+            cmd(Cmd::FilePicker, &[], "Fuzzy file picker for Markdowns in the current repo or directory"),
             cmd(Cmd::Edit, &[], "Edit in $VISUAL or $EDITOR (vi if unset) and reload"),
             cmd(Cmd::CopySource, &[], "Copy the entire Markdown source"),
             cmd(Cmd::LinkLabels, &[], "Activate this then type a label to 'click' on a link or button on the page without using your mouse"),

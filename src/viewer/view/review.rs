@@ -21,6 +21,7 @@ struct Note {
     detached: bool,
 }
 
+const EXTEND: &str = "hlwbe0^$";
 const START: &str = "<!-- mddog-review:";
 const BAD: &str = "Invalid or unsafe review section. Copy with y instead.";
 
@@ -195,7 +196,7 @@ impl Review {
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let t = &self.text;
         let mut i = self.cursor;
-        if matches!(c, 'h' | 'l' | 'w' | 'b' | 'e') {
+        if EXTEND.contains(c) {
             self.anchor.get_or_insert(i);
         }
         match c {
@@ -214,6 +215,29 @@ impl Review {
                 self.block = self.anchor.is_none();
                 self.cursor = i;
                 return;
+            }
+            'o' => {
+                if let Some(anchor) = &mut self.anchor {
+                    std::mem::swap(anchor, &mut self.cursor);
+                }
+                return;
+            }
+            '0' | '^' | '$' => {
+                let (a, b) = self.focus.map_or((0, t.len()), |f| self.groups[f.group].parts[f.at].tx);
+                if c == '$' {
+                    while i + 1 < b && t[i] != '\n' && t[i + 1] != '\n' {
+                        i += 1;
+                    }
+                } else {
+                    while i > a && t[i - 1] != '\n' {
+                        i -= 1;
+                    }
+                    if c == '^' {
+                        while i + 1 < b && t[i] != '\n' && t[i].is_whitespace() && t[i + 1] != '\n' {
+                            i += 1;
+                        }
+                    }
+                }
             }
             'h' => i = i.saturating_sub(1),
             'l' => i = (i + 1).min(t.len() - 1),
@@ -502,6 +526,11 @@ impl Viewer {
         if r.find.is_some() {
             return self.jump_key(k);
         }
+        if self.app.keys.key(k) == Some(Cmd::Help) {
+            self.app.help = true;
+            self.app.help_top = chrome::comment_top(self.size.cols, &self.app.keys);
+            return true;
+        }
         let k = match k {
             Key::Up => Key::Char('k'),
             Key::Down => Key::Char('j'),
@@ -509,6 +538,13 @@ impl Viewer {
             Key::Right => Key::Char('l'),
             _ => k,
         };
+        if let Key::Char(c) = k
+            && c.is_ascii_digit()
+            && (c != '0' || r.count != 0)
+        {
+            r.count = (r.count * 10 + c as usize - '0' as usize).min(9999);
+            return true;
+        }
         if r.group_key(k) {
             self.highlight();
             return true;
@@ -521,7 +557,6 @@ impl Viewer {
             }
             Key::Enter | Key::Char('m') => self.compose(),
             Key::Char('f') => r.find = Some(Jump::default()),
-            Key::Char(c) if c.is_ascii_digit() => r.count = (r.count * 10 + c as usize - '0' as usize).min(9999),
             Key::Char(c) => {
                 for _ in 0..std::mem::take(&mut r.count).max(1) {
                     r.motion(c);
@@ -667,7 +702,7 @@ impl Viewer {
     pub(super) fn review_draw(&self, out: &mut String) {
         use crate::theme::{bg, fg};
         let r = &self.review;
-        if !r.active() {
+        if self.app.help || !r.active() {
             return;
         }
         let p = &self.theme.palette;
@@ -750,7 +785,7 @@ impl Viewer {
                 format!("VISUAL · {} chars", b - a)
             };
             let count = if r.count == 0 { String::new() } else { format!(" {}", r.count) };
-            format!(" {mode}{count} · h/l extend · j/k items · f jump · V block · Enter comment")
+            format!(" {mode}{count} · h/l extend · $ end · j/k items · f jump · V block · Enter comment")
         };
         line(rows, cols, &status, false);
     }
@@ -790,6 +825,17 @@ mod tests {
         assert!(r.locate(&note()).is_none());
         r.text.clear();
         assert!(r.locate(&note()).is_none());
+    }
+    #[test]
+    fn line_motions_respect_newlines_and_indentation() {
+        let mut r = Review { text: "one\n  two\nthree".chars().collect(), cursor: 7, ..Default::default() };
+        r.motion('$');
+        assert_eq!(r.range(), (7, 9));
+        r.motion('o');
+        r.motion('^');
+        assert_eq!(r.range(), (6, 9));
+        r.motion('0');
+        assert_eq!(r.range(), (4, 9));
     }
     #[test]
     fn extend_backwards_and_shrink() {

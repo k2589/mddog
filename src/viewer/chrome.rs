@@ -361,6 +361,10 @@ fn shift(line: Line, by: usize) -> Line {
     line.into_iter().map(|(x, t, i)| (x + by, t, i)).collect()
 }
 
+pub fn comment_top(cols: u16, map: &Keymap) -> u32 {
+    help_lines(usize::from(cols), map).iter().position(|line| line.iter().any(|(_, text, ink)| matches!(ink, Ink::Head) && text == keys::COMMENT_MODE)).unwrap_or(0) as u32
+}
+
 fn help_lines(cols: usize, map: &Keymap) -> Vec<Line> {
     let margin = if cols >= 60 { 3 } else { 1 };
     let usable = cols.saturating_sub(2 * margin);

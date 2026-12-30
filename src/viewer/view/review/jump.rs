@@ -138,6 +138,6 @@ impl Viewer {
             return false;
         }
         let table = self.review.group_at(jump.hits[0].0).is_some_and(|f| self.review.groups[f.group].kind == "Table");
-        c.is_ascii_digit() || if table { "hjklvrc".contains(c) } else { "hjklvVwbe".contains(c) }
+        c.is_ascii_digit() || if table { "hjklvrc".contains(c) } else { EXTEND.contains(c) || "jkvV".contains(c) }
     }
 }

@@ -2599,7 +2599,10 @@ mod tests {
     fn every_key_the_help_screen_lists_does_something() {
         let mut unbound = vec![];
         let map = Keymap::default();
-        for name in super::super::keys::SECTIONS.iter().flat_map(|s| s.rows).flat_map(|r| map.row_keys(r)) {
+        use super::super::keys::{COMMENT_MODE, SECTIONS};
+        // Viewer handles fixed review keys before they reach App.
+        let rows = SECTIONS.iter().flat_map(|s| s.rows.iter().filter(move |r| s.name != COMMENT_MODE || r.cmd.is_some()));
+        for name in rows.flat_map(|r| map.row_keys(r)) {
             let name = name.as_str();
             if name == "1-9" {
                 for c in '1'..='9' {

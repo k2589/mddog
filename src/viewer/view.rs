@@ -863,7 +863,7 @@ impl Viewer {
                 self.hover_at = Some((self.spot(x, y), u32::MAX));
                 false
             }
-            Event::Key(k) if self.review.active() => self.review_key(k),
+            Event::Key(k) if self.review.active() && !self.app.help => self.review_key(k),
             Event::Key(k) if self.listing => {
                 trace::log(format_args!("key {k:?}"));
                 if let Key::Mouse(_, x, y) | Key::WheelUp(x, y) | Key::WheelDown(x, y) | Key::WheelLeft(x, y) | Key::WheelRight(x, y) = k {

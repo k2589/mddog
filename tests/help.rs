@@ -2216,7 +2216,7 @@ fn mouse_copies(on: bool, mouse: &[u8], copies: bool) -> (Vec<String>, String) {
 }
 
 fn review_copies(src: &str, on: bool, mouse: &[u8], copies: bool) -> (Vec<String>, String) {
-    let dir = scratch(&format!("select-{on}-{}", mouse.len()));
+    let dir = scratch(&format!("select-{:?}", std::thread::current().id()));
     std::fs::write(dir.join("mddog/config.toml"), format!("copy_on_select = {on}\n")).unwrap();
     let bin = dir.join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -2271,9 +2271,21 @@ fn review_shows_the_range_length_as_arrows_extend_and_shrink_it() {
     tty.write_all(b"\x1b[C\x1b[C").unwrap();
     let extended = wait_for(&out, start, b"3 chars");
     tty.write_all(b"\x1b[D").unwrap();
-    wait_for(&out, extended, b"2 chars");
+    let selected = wait_for(&out, extended, b"2 chars");
+    tty.write_all(b"?").unwrap();
+    let help = wait_for(&out, selected, b"Comment mode");
+    tty.write_all(b"\x1b[27u").unwrap();
+    wait_for(&out, help, b"2 chars");
     tty.write_all(b"\x03q").unwrap();
     assert_eq!(exits_within(&mut child, LIMIT), Some(true));
+}
+
+#[test]
+fn review_line_motions_after_a_jump() {
+    let (_, clip) = review_copies("Alpha beta gamma.\n\nSecond line\n", false, b"vfbe$\rEnd\rvfbe3lo0\rStart\rvj10l\rCount\rMyq", true);
+    for expected in ["> beta gamma.\n\nEnd", "> Alpha beta\n\nStart", "> Second line\n\nCount"] {
+        assert!(clip.contains(expected), "{clip:?}");
+    }
 }
 
 #[test]
@@ -2304,7 +2316,7 @@ fn review_jump_in_a_cell_prioritizes_matching_text_over_row_motion() {
 #[test]
 fn review_table_scopes_and_jump() {
     let src = "| Service | Store | Status |\n|--|--|--|\n| API | SQL | Ready |\n| Worker | Redis | |\n";
-    let (_, clip) = review_copies(src, false, b"v\t\rHead\rv\tjjl\rCell\rv\tjlr\rRow\rv\tlc\rColumn\rv\tjlvjl\rRect\rvfdi\t2l\rText\rv\tjjll\rMissing\rMyq", true);
+    let (_, clip) = review_copies(src, false, b"v\t\rHead\rv\tjjl\rCell\rv\tjlr\rRow\rv\tlc\rColumn\rv\tjlvjl\rRect\rvfdi\t2l\rText\rvfdi\t$\rEnd\rv\tjjll\rMissing\rMyq", true);
     for expected in [
         "Cell · A header",
         "Cell · B2 · Worker · Store",
@@ -2315,6 +2327,7 @@ fn review_table_scopes_and_jump() {
         "Range · B1–C2",
         "Text · B2",
         "Red\n\nText",
+        "Redis\n\nEnd",
         "Cell · C2 · Worker · Status",
     ] {
         assert!(clip.contains(expected), "{expected} missing from {clip:?}");
